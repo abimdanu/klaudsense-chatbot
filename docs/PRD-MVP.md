@@ -29,7 +29,7 @@ Top breadcrumb bar (`48px` height): Sidebar collapse toggle + breadcrumb (`KAIO 
 - **List View (`/agents`):**
   - Header: Eyebrow `CONFIGURE`, title `AI Agents`, `Refresh` button, primary `+ Add agent` button.
   - 3-column hairline KPI strip: `AI AGENTS`, `KNOWLEDGE SOURCES`, `ACTIVE SKILLS`.
-  - Search input filtering by name, model ID, or description.
+  - Search input filtering by name or model ID.
   - 2-column grid of Agent Cards showing monogram badge, name, monospace model ID (e.g., `BEDROCK · ANTHROPIC.CLAUDE-HAIKU-4-5`), description, updated date, active knowledge count, and active skills count.
 - **Detail View (`/agents/:id`):**
   - Header: Agent name, `Test Agent` button (toggles right-side Test Chat Drawer), `Save` button.

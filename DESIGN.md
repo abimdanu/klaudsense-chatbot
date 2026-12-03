@@ -9,11 +9,14 @@ Kaio (Klaudsense AI Studio) is a high-density, dark-mode B2B AI engineering cons
 
 ## Colors
 
-The palette is strictly dark-mode with deep neutral surfaces (`#0B0D12` canvas, `#0E1117` sidebar, `#11141B` cards, `#161A23` elevated inputs/hover) separated by crisp 1px hairline borders (`#1F2430`). Primary action blue (`#216CFD`) provides sharp, flat interactive focus, while subtle violet (`#6F34FD`) is reserved sparingly for minor AI status tags or secondary accents.
+The palette is strictly dark-mode with lifted slate surfaces (`#10131A` canvas, `#131720` sidebar, `#171C26` cards, `#1D2330` elevated inputs/hover, `#191F2B` top bar) separated by crisp 1px hairline borders (`#262E3D`). Primary action blue (`#216CFD`) provides sharp, flat interactive focus, while subtle violet (`#6F34FD`) is reserved sparingly for minor AI status tags or secondary accents.
 
-- **Surfaces:** Main canvas `#0B0D12`, sidebar `#0E1117`, cards `#11141B`, elevated hover/inputs `#161A23`.
-- **Borders:** Universal 1px solid `#1F2430` hairline borders on all cards, inputs, dividers, and containers.
-- **Active Navigation:** Flat `#131C2E` fill, `#1F2D4A` 1px border, and a sharp 3px solid `#216CFD` left indicator bar.
+- **Surfaces:** Main canvas `#10131A`, sidebar `#131720`, top bar `#191F2B`, cards `#171C26`, elevated hover/inputs `#1D2330`.
+- **Borders:** Universal 1px solid `#262E3D` hairline borders on all cards, inputs, dividers, and containers.
+- **Sidebar Navigation (Hover vs. Active Selection):**
+  - Every menu row occupies a fixed `40px` (`h-10`) vertical slot, while both the inactive hover bar and detached active tab render at a `36px` (`h-9`) height centered inside the slot.
+  - **Inactive Hover:** Full-width edge-to-edge `36px` row highlight (`w-full h-9 group-hover:bg-[#1D2330] group-hover:text-white`) covering both the `#8A94A6` icon and label with zero inner box, keeping a tight `12px` icon-to-text gap (`pl-0` on the label).
+  - **Active Selection:** Detached `36px`-tall (`h-9`) right-anchored text-only tab with intentional staggered label offset: the `#216CFD` icon stays outside on the left (`22px` left padding, `20px` icon box) on the plain `#131720` sidebar surface with no row-wide hover fill (in minimized `64px` mode, the active icon uses a `36px × 36px` `#182338` `rounded-[6px]` highlight). A `10px` gap separates the icon from the tab's left border, plus `16px` inner left padding (`26px` total icon-to-text offset, intentionally indented further right than inactive labels) inside a right-anchored container (`#182338` fill, `1px solid #262E3D` border on top/left/bottom, `6px` left radius) flush to the sidebar's right border. Do not align active and inactive text labels vertically.
 - **Do's and Don'ts:**
   - DO use flat solid fills and 1px hairline borders for all hierarchy.
   - DO NOT use neon outer glows, glassmorphism, backdrop blurs, purple/blue gradient card backgrounds, or drop shadows.
@@ -26,14 +29,15 @@ colors:
   on-primary: "#FFFFFF"
   secondary: "#6F34FD"
   on-secondary: "#FFFFFF"
-  surface: "#0B0D12"
-  surface-sidebar: "#0E1117"
-  surface-card: "#11141B"
-  surface-elevated: "#161A23"
+  surface: "#10131A"
+  surface-sidebar: "#131720"
+  surface-topbar: "#191F2B"
+  surface-card: "#171C26"
+  surface-elevated: "#1D2330"
   on-surface: "#F3F4F6"
   on-surface-muted: "#8B92A5"
-  outline: "#1F2430"
-  active-nav: "#131C2E"
+  outline: "#262E3D"
+  active-nav: "#182338"
   active-nav-border: "#1F2D4A"
   success: "#22C55E"
 ```
@@ -104,7 +108,7 @@ typography:
 
 ## Layout & Spacing
 
-A fixed-sidebar desktop console shell: 240px collapsible left sidebar (`#0E1117`, 1px right border `#1F2430`), 48px top breadcrumb bar (`1px` bottom border `#1F2430`), and a fluid main content area padded at `24px`–`32px` on a strict 4px/8px grid.
+A fixed-sidebar desktop console shell: 240px collapsible left sidebar (`#131720`, 1px right border `#262E3D`, 64px hover-peek rail when collapsed), 48px top breadcrumb bar (`#191F2B` with a `14px` micro-dot matrix and crisp `110px` cursor-proximity dot-illumination mask, zero blur/glow, active within `110px` of the top viewport edge; `1px` bottom border `#262E3D`), and a fluid main content area padded at `24px`–`32px` on a strict 4px/8px grid.
 
 ```yaml
 spacing:
@@ -119,7 +123,7 @@ spacing:
 
 ## Elevation & Depth
 
-Strictly flat. Hierarchy is established through subtle surface value steps (`#0B0D12` -> `#0E1117` -> `#11141B` -> `#161A23`) and crisp 1px `#1F2430` hairline borders. Drop shadows, outer glows, and backdrop blurs are forbidden.
+Strictly flat. Hierarchy is established through subtle surface value steps (`#10131A` -> `#131720` -> `#171C26` -> `#1D2330`) and crisp 1px `#262E3D` hairline borders. Drop shadows, outer glows, and backdrop blurs are forbidden.
 
 ## Shapes
 

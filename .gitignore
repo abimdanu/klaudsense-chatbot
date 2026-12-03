@@ -1,0 +1,39 @@
+# Frontend dependencies & build outputs
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+dist/
+dist-ssr/
+*.tsbuildinfo
+
+# Environment & local secrets
+.env
+.env.*
+frontend/.env
+frontend/.env.*
+backend/.env
+backend/.env.*
+!.env.example
+!frontend/.env.example
+!backend/.env.example
+
+# Backend (Python)
+__pycache__/
+backend/__pycache__/
+*.py[cod]
+.venv/
+venv/
+backend/.venv/
+backend/venv/
+.pytest_cache/
+*.sqlite3
+
+# Impeccable local machine config (keep shared .impeccable/ files tracked)
+.impeccable/config.local.json
+
+# Logs & OS artifacts
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
