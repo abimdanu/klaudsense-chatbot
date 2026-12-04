@@ -1,4 +1,5 @@
 import type { Agent, ModelConfig, TemperaturePreset } from "../../types/kaio";
+import { resolvePresetTemperature } from "../../utils/format";
 import { SegmentedControl, type SegmentedOption } from "../ui/SegmentedControl";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
@@ -16,13 +17,6 @@ const TEMPERATURE_OPTIONS: SegmentedOption<TemperaturePreset>[] = [
   { value: "custom", label: "Custom" },
 ];
 
-const PRESET_VALUES: Record<Exclude<TemperaturePreset, "custom">, number | null> = {
-  default: null,
-  precise: 0.1,
-  balance: 0.5,
-  creative: 0.8,
-};
-
 export function AgentOverviewTab({
   agent,
   models,
@@ -32,15 +26,19 @@ export function AgentOverviewTab({
 
   function handleTemperaturePresetChange(preset: TemperaturePreset) {
     if (preset === "custom") {
+      const currentEffective = resolvePresetTemperature(
+        agent.temperature_preset,
+        agent.temperature_value
+      );
       onChange({
         temperature_preset: "custom",
-        temperature_value: agent.temperature_value ?? 0.5,
+        temperature_value: resolvePresetTemperature("custom", currentEffective),
       });
       return;
     }
     onChange({
       temperature_preset: preset,
-      temperature_value: PRESET_VALUES[preset],
+      temperature_value: null,
     });
   }
 
@@ -56,8 +54,8 @@ export function AgentOverviewTab({
   }
 
   return (
-    <div className="space-y-6">
-      <section className="rounded-lg border border-outline bg-card p-5 space-y-5">
+    <div className="space-y-4">
+      <section className="rounded-lg border border-outline bg-card p-4 space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-ink">Identity</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
@@ -102,7 +100,7 @@ export function AgentOverviewTab({
         </div>
       </section>
 
-      <section className="rounded-lg border border-outline bg-card p-5 space-y-5">
+      <section className="rounded-lg border border-outline bg-card p-4 space-y-4">
         <div>
           <h2 className="text-sm font-semibold text-ink">Model Routing</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
@@ -215,7 +213,9 @@ export function AgentOverviewTab({
                 min={0}
                 max={1}
                 step={0.1}
-                value={agent.temperature_value ?? 0.5}
+                value={
+                  resolvePresetTemperature("custom", agent.temperature_value) ?? 0.5
+                }
                 onChange={(event) =>
                   handleCustomTemperatureChange(event.target.value)
                 }

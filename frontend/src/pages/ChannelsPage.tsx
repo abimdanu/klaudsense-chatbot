@@ -70,8 +70,8 @@ export function ChannelsPage() {
   }
 
   return (
-    <div className="h-full w-full overflow-y-auto px-5 py-6 md:px-8 md:py-7">
-      <div className="mx-auto w-full max-w-7xl space-y-6">
+    <div className="h-full w-full overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+      <div className="mx-auto w-full max-w-[1440px] space-y-4">
         <div>
           <p className="font-mono text-[11px] font-medium leading-4 tracking-[0.08em] uppercase text-ink-muted">
             PLATFORM
@@ -115,7 +115,7 @@ export function ChannelsPage() {
               </span>
             </div>
 
-            <div className="space-y-5 p-5">
+            <div className="space-y-4 p-4">
               <div className="max-w-md">
                 <div className="flex items-center justify-between">
                   <label

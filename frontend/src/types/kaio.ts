@@ -10,18 +10,72 @@ export interface ModelConfig {
   status: "connected" | "unconfigured";
 }
 
+export type KnowledgeStatus =
+  | "ready"
+  | "indexing"
+  | "processing"
+  | "error"
+  | "failed";
+
+export interface KnowledgeFolder {
+  id: string;
+  workspace_id: string;
+  parent_id: string | null;
+  name: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface KnowledgeChunkDetail {
+  id: string;
+  chunk_index: number;
+  content: string;
+  token_count?: number | null;
+}
+
 export interface KnowledgeSource {
   id: string;
+  folder_id?: string | null;
   title: string;
   source_type: "text" | "pdf";
   content_preview: string;
   chunk_count: number;
-  status: "ready" | "indexing" | "error";
+  status: KnowledgeStatus;
   created_at: string;
+}
+
+export interface KnowledgeSourceDetail extends KnowledgeSource {
+  content_hash?: string | null;
+  embedding_model?: string | null;
+  error_message?: string | null;
+  updated_at: string;
+  chunks: KnowledgeChunkDetail[];
+}
+
+export interface SourceCitation {
+  source_id: string;
+  source_title: string;
+  chunk_index: number;
+  score: number;
+  snippet: string;
+}
+
+export interface AgentToggleResult {
+  agent_id: string;
+  source_id?: string;
+  skill_id?: string;
+  is_enabled: boolean;
+}
+
+export interface AgentFolderToggleResult {
+  agent_id: string;
+  folder_id: string;
+  is_enabled: boolean | null;
 }
 
 export interface Skill {
   id: string;
+  slug: string;
   name: string;
   description: string;
   instructions: string;
@@ -48,6 +102,8 @@ export interface Agent {
   behaviors: AgentBehaviorFlags;
   enabled_knowledge_ids: string[];
   enabled_skill_ids: string[];
+  knowledge_folder_rules?: Record<string, boolean>;
+  knowledge_overrides?: Record<string, boolean>;
   created_at: string;
   updated_at: string;
 }
@@ -57,7 +113,7 @@ export interface Message {
   conversation_id: string;
   role: "user" | "assistant";
   content: string;
-  sources_used?: string[];
+  sources_used?: (SourceCitation | string)[];
   model_used?: string;
   latency_ms?: number;
   created_at: string;
@@ -84,7 +140,7 @@ export interface ChatRequest {
 export interface ChatResponse {
   session_id: string;
   reply: string;
-  sources_used: string[];
+  sources_used: (SourceCitation | string)[];
   model_used: string;
   latency_ms: number;
 }

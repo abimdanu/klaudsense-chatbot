@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { RotateCcw, Send, X } from "lucide-react";
 import { api } from "../../lib/api";
-import type { Agent } from "../../types/kaio";
-import { formatModelId } from "../../utils/format";
+import type { Agent, SourceCitation } from "../../types/kaio";
+import { formatModelId, formatSourcesUsed } from "../../utils/format";
 
 interface SandboxMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
-  sourcesUsed?: string[];
+  sourcesUsed?: (SourceCitation | string)[];
   modelUsed?: string;
   latencyMs?: number;
 }
@@ -201,9 +201,7 @@ export function TestChatDrawer({
                     <p>
                       <span className="text-ink-muted">Sources used: </span>
                       <span className="text-ink">
-                        {message.sourcesUsed && message.sourcesUsed.length > 0
-                          ? message.sourcesUsed.join(", ")
-                          : "None"}
+                        {formatSourcesUsed(message.sourcesUsed)}
                       </span>
                     </p>
                     <p className="flex items-center justify-between gap-2">

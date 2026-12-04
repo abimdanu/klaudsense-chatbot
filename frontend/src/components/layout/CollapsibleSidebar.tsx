@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useUnsavedNavigationGuard } from "./UnsavedChangesContext";
 import {
   BookOpen,
   ChevronDown,
@@ -65,6 +66,8 @@ export function CollapsibleSidebar({
   onCloseMobile,
 }: CollapsibleSidebarProps) {
   const location = useLocation();
+  const navigate = useNavigate();
+  const { guardNavigation } = useUnsavedNavigationGuard();
   const [isHovering, setIsHovering] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
     inbox: true,
@@ -90,6 +93,20 @@ export function CollapsibleSidebar({
     onToggleCollapse();
   }
 
+  function handleSidebarLinkClick(
+    event: React.MouseEvent<HTMLAnchorElement>,
+    to: string,
+    isMobileDrawer: boolean
+  ) {
+    event.preventDefault();
+    guardNavigation(() => {
+      if (isMobileDrawer) {
+        onCloseMobile();
+      }
+      navigate(to);
+    });
+  }
+
   const sidebarContent = (isMobileDrawer: boolean) => {
     const isCompact = !isMobileDrawer && !isExpanded;
 
@@ -98,7 +115,7 @@ export function CollapsibleSidebar({
         <div className="flex h-12 shrink-0 items-center border-b border-outline">
           <Link
             to="/agents"
-            onClick={isMobileDrawer ? onCloseMobile : undefined}
+            onClick={(event) => handleSidebarLinkClick(event, "/agents", isMobileDrawer)}
             title={isCompact ? "Kaio AI Studio" : undefined}
             className="flex h-12 min-w-0 flex-1 items-center gap-3 pl-5.5 focus-visible:outline-2 focus-visible:outline-primary"
           >
@@ -201,7 +218,9 @@ export function CollapsibleSidebar({
                               to={item.to}
                               title={isCompact ? item.label : undefined}
                               aria-label={isCompact ? item.label : undefined}
-                              onClick={isMobileDrawer ? onCloseMobile : undefined}
+                              onClick={(event) =>
+                                handleSidebarLinkClick(event, item.to, isMobileDrawer)
+                              }
                               aria-current={active ? "page" : undefined}
                               className="group flex h-10 w-full items-center overflow-hidden"
                             >
@@ -262,11 +281,18 @@ export function CollapsibleSidebar({
               <span>MVP_V0.1</span>
               <span className="flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" />
-                MOCK
+                {import.meta.env.VITE_USE_MOCKS === "true" ? "MOCK" : "LIVE"}
               </span>
             </div>
           ) : (
-            <div className="flex w-full justify-center" title="Mock mode active">
+            <div
+              className="flex w-full justify-center"
+              title={
+                import.meta.env.VITE_USE_MOCKS === "true"
+                  ? "Mock mode active"
+                  : "Live API connected"
+              }
+            >
               <span className="h-2 w-2 rounded-full bg-success" />
             </div>
           )}

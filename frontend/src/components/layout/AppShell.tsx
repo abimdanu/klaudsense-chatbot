@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Outlet, useLocation } from "react-router-dom";
 import { CollapsibleSidebar, NAV_SECTIONS } from "./CollapsibleSidebar";
 import { TopBar } from "./TopBar";
+import { UnsavedChangesProvider } from "./UnsavedChangesContext";
 
 function resolveBreadcrumb(pathname: string): { section: string; item: string } {
   for (const section of NAV_SECTIONS) {
@@ -36,27 +37,29 @@ export function AppShell() {
   const { section, item } = resolveBreadcrumb(location.pathname);
 
   return (
-    <div className="flex h-screen w-screen overflow-hidden bg-surface text-ink">
-      <CollapsibleSidebar
-        collapsed={collapsed}
-        mobileOpen={mobileOpen}
-        onToggleCollapse={() => setCollapsed((prev) => !prev)}
-        onCloseMobile={() => setMobileOpen(false)}
-      />
-
-      <div className="flex h-screen min-w-0 flex-1 flex-col">
-        <TopBar
-          sectionLabel={section}
-          itemLabel={item}
+    <UnsavedChangesProvider>
+      <div className="flex h-screen w-screen overflow-hidden bg-surface text-ink">
+        <CollapsibleSidebar
           collapsed={collapsed}
-          onExpandDesktopSidebar={() => setCollapsed(false)}
-          onOpenMobileSidebar={() => setMobileOpen(true)}
+          mobileOpen={mobileOpen}
+          onToggleCollapse={() => setCollapsed((prev) => !prev)}
+          onCloseMobile={() => setMobileOpen(false)}
         />
 
-        <main className="flex flex-1 min-h-0 overflow-hidden">
-          <Outlet />
-        </main>
+        <div className="flex h-screen min-w-0 flex-1 flex-col">
+          <TopBar
+            sectionLabel={section}
+            itemLabel={item}
+            collapsed={collapsed}
+            onExpandDesktopSidebar={() => setCollapsed(false)}
+            onOpenMobileSidebar={() => setMobileOpen(true)}
+          />
+
+          <main className="flex flex-1 min-h-0 overflow-hidden">
+            <Outlet />
+          </main>
+        </div>
       </div>
-    </div>
+    </UnsavedChangesProvider>
   );
 }

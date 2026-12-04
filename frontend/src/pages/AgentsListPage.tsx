@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/agents/AgentCard";
@@ -57,8 +57,9 @@ export function AgentsListPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const hasLoadedOnce = useRef(false);
 
-  const loadData = useCallback(async (isRefresh = false) => {
+  const loadData = useCallback(async (isRefresh = false, q?: string) => {
     if (isRefresh) {
       setRefreshing(true);
     } else {
@@ -68,13 +69,14 @@ export function AgentsListPage() {
 
     try {
       const [agentList, knowledgeList, skillList] = await Promise.all([
-        api.listAgents(),
+        api.listAgents(q),
         api.getKnowledge(),
         api.getSkills(),
       ]);
       setAgents(agentList);
       setKnowledgeCount(knowledgeList.length);
       setSkillsCount(skillList.length);
+      hasLoadedOnce.current = true;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load agents workspace."
@@ -90,6 +92,28 @@ export function AgentsListPage() {
   }, [loadData]);
 
   const trimmedQuery = searchQuery.trim();
+
+  useEffect(() => {
+    if (!hasLoadedOnce.current) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await api.listAgents(trimmedQuery);
+        if (!cancelled) {
+          setAgents(list);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to search agents.");
+        }
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [trimmedQuery]);
 
   const filteredAgents = useMemo(() => {
     const query = trimmedQuery.toLowerCase();
@@ -115,8 +139,8 @@ export function AgentsListPage() {
   }
 
   return (
-    <div className="h-full w-full overflow-y-auto px-5 py-6 md:px-8 md:py-7">
-      <div className="mx-auto w-full max-w-7xl space-y-6">
+    <div className="h-full w-full overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+      <div className="mx-auto w-full max-w-[1440px] space-y-4">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="font-mono text-[11px] font-medium leading-4 tracking-[0.08em] uppercase text-ink-muted">
@@ -130,7 +154,7 @@ export function AgentsListPage() {
           <div className="flex items-center gap-2.5">
             <button
               type="button"
-              onClick={() => void loadData(true)}
+              onClick={() => void loadData(true, trimmedQuery)}
               disabled={loading || refreshing}
               className="inline-flex h-9 items-center gap-2 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated disabled:opacity-60"
             >

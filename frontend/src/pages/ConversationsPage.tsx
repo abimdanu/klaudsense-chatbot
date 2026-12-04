@@ -4,7 +4,7 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/SegmentedControl";
 import { api } from "../lib/api";
 import type { Conversation, Message } from "../types/kaio";
-import { formatDateTime, formatModelId } from "../utils/format";
+import { formatDateTime, formatModelId, formatSourcesUsed } from "../utils/format";
 
 type ChannelFilter = "all" | "web_widget" | "sandbox";
 
@@ -333,10 +333,7 @@ export function ConversationsPage() {
                               <p>
                                 <span>Sources used: </span>
                                 <span className="text-ink">
-                                  {message.sources_used &&
-                                  message.sources_used.length > 0
-                                    ? message.sources_used.join(", ")
-                                    : "None"}
+                                  {formatSourcesUsed(message.sources_used)}
                                 </span>
                               </p>
                               <div className="flex flex-wrap items-center justify-between gap-2">

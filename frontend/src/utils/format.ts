@@ -1,5 +1,38 @@
+import type { SourceCitation, TemperaturePreset } from "../types/kaio";
+
+export function resolvePresetTemperature(
+  preset: TemperaturePreset,
+  value?: number | null
+): number | null {
+  switch (preset) {
+    case "precise":
+      return 0.1;
+    case "balance":
+      return 0.5;
+    case "creative":
+      return 0.8;
+    case "custom":
+      return value ?? 0.5;
+    case "default":
+      return null;
+  }
+}
+
 export function formatModelId(modelId: string): string {
   return modelId.replace("/", " · ").toUpperCase();
+}
+
+export function formatSourceCitation(item: SourceCitation | string): string {
+  if (typeof item === "string") return item;
+  const pct = Number.isFinite(item.score) ? Math.round(item.score * 100) : null;
+  return pct !== null ? `${item.source_title} (${pct}%)` : item.source_title;
+}
+
+export function formatSourcesUsed(
+  sources?: (SourceCitation | string)[] | null
+): string {
+  if (!sources || sources.length === 0) return "None";
+  return sources.map(formatSourceCitation).join(", ");
 }
 
 export function formatShortDate(iso: string): string {
@@ -26,4 +59,19 @@ export function formatDateTime(iso: string): string {
     hour12: false,
   });
   return `${dayMonthYear} · ${time}`;
+}
+
+export function toKebabSlug(value: string): string {
+  return value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 128);
+}
+
+export function formatWordCharCount(text: string): string {
+  const trimmed = text.trim();
+  const words = trimmed ? trimmed.split(/\s+/).length : 0;
+  return `${words} ${words === 1 ? "word" : "words"} · ${text.length} ${text.length === 1 ? "character" : "characters"}`;
 }

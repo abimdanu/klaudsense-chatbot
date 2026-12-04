@@ -10,23 +10,30 @@ import {
 } from "../mocks/seed";
 import type {
   Agent,
+  AgentFolderToggleResult,
+  AgentToggleResult,
   ChatRequest,
   ChatResponse,
   Conversation,
+  KnowledgeFolder,
   KnowledgeSource,
+  KnowledgeSourceDetail,
   Message,
   ModelConfig,
   PersonalityPreset,
   Skill,
 } from "../types/kaio";
+import { toKebabSlug } from "../utils/format";
 
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === "true";
 const API_BASE_URL =
   (import.meta.env.VITE_API_BASE_URL as string | undefined) ?? "http://localhost:8000";
+const WIDGET_CONFIG_STORAGE_KEY = "kaio_web_widget_config";
 
 interface MockStore {
   agents: Agent[];
   knowledge: KnowledgeSource[];
+  folders: KnowledgeFolder[];
   skills: Skill[];
   models: ModelConfig[];
   conversations: Conversation[];
@@ -37,6 +44,7 @@ interface MockStore {
 const store: MockStore = {
   agents: structuredClone(SEED_AGENTS),
   knowledge: structuredClone(SEED_KNOWLEDGE_SOURCES),
+  folders: [],
   skills: structuredClone(SEED_SKILLS),
   models: structuredClone(SEED_MODELS),
   conversations: structuredClone(SEED_CONVERSATIONS),
@@ -48,14 +56,56 @@ function wait(ms = 60): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    headers: { "Content-Type": "application/json", ...init?.headers },
-    ...init,
-  });
-  if (!response.ok) {
-    throw new Error(`API error ${response.status}: ${response.statusText}`);
+async function extractErrorMessage(response: Response): Promise<string> {
+  const fallback = `API error ${response.status}: ${response.statusText}`;
+  const contentType = response.headers.get("content-type") ?? "";
+  try {
+    if (contentType.includes("application/json")) {
+      const data = (await response.json()) as {
+        detail?: string | Array<{ msg?: string; loc?: unknown[] }>;
+        message?: string;
+      };
+      if (typeof data.detail === "string" && data.detail.trim()) {
+        return data.detail;
+      }
+      if (Array.isArray(data.detail) && data.detail.length > 0) {
+        return data.detail
+          .map((item) => item.msg || JSON.stringify(item))
+          .join("; ");
+      }
+      if (typeof data.message === "string" && data.message.trim()) {
+        return data.message;
+      }
+    } else {
+      const text = (await response.text()).trim();
+      if (text) return text;
+    }
+  } catch {
+    return fallback;
   }
+  return fallback;
+}
+
+async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+  const isFormData = init?.body instanceof FormData;
+  const headers = new Headers(init?.headers);
+  if (!isFormData && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+
+  const response = await fetch(`${API_BASE_URL}${path}`, {
+    ...init,
+    headers,
+  });
+
+  if (!response.ok) {
+    throw new Error(await extractErrorMessage(response));
+  }
+
+  if (response.status === 204 || response.headers.get("content-length") === "0") {
+    return undefined as T;
+  }
+
   return (await response.json()) as T;
 }
 
@@ -63,14 +113,35 @@ export type CreateAgentPayload = Partial<
   Omit<Agent, "id" | "created_at" | "updated_at">
 >;
 
-export interface CreateKnowledgePayload {
-  title: string;
-  source_type: "text" | "pdf";
-  content: string;
+export type CreateKnowledgePayload =
+  | {
+      title: string;
+      source_type?: "text" | "pdf";
+      content: string;
+      folder_id?: string | null;
+      file?: undefined;
+    }
+  | {
+      title?: string;
+      file: File;
+      source_type?: "text" | "pdf";
+      content?: string;
+      folder_id?: string | null;
+    };
+
+export interface CreateFolderPayload {
+  name: string;
+  parent_id?: string | null;
+}
+
+export interface UpdateFolderPayload {
+  name?: string;
+  parent_id?: string | null;
 }
 
 export interface SaveSkillPayload {
   name: string;
+  slug?: string;
   description: string;
   instructions: string;
 }
@@ -83,10 +154,21 @@ const PERSONALITY_PREFIX: Record<PersonalityPreset, string> = {
 };
 
 export const api = {
-  async listAgents(): Promise<Agent[]> {
-    if (!USE_MOCKS) return requestJson<Agent[]>("/api/agents");
+  async listAgents(q?: string): Promise<Agent[]> {
+    const trimmed = q?.trim() ?? "";
+    if (!USE_MOCKS) {
+      const suffix = trimmed ? `?q=${encodeURIComponent(trimmed)}` : "";
+      return requestJson<Agent[]>(`/api/agents${suffix}`);
+    }
     await wait();
-    return structuredClone(store.agents);
+    const list = structuredClone(store.agents);
+    if (!trimmed) return list;
+    const lower = trimmed.toLowerCase();
+    return list.filter(
+      (agent) =>
+        agent.name.toLowerCase().includes(lower) ||
+        agent.default_model_id.toLowerCase().includes(lower)
+    );
   },
 
   async getAgent(id: string): Promise<Agent | null> {
@@ -97,10 +179,17 @@ export const api = {
   },
 
   async createAgent(payload: CreateAgentPayload = {}): Promise<Agent> {
+    const preset = payload.temperature_preset ?? "balance";
+    const normalizedTemp =
+      preset === "custom" ? (payload.temperature_value ?? 0.5) : null;
     if (!USE_MOCKS) {
       return requestJson<Agent>("/api/agents", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          ...payload,
+          temperature_preset: preset,
+          temperature_value: normalizedTemp,
+        }),
       });
     }
     await wait();
@@ -119,9 +208,8 @@ export const api = {
         "Draft agent configuration. Set purpose, model routing, and knowledge grounding.",
       default_model_id: payload.default_model_id ?? firstActiveModel,
       fallback_model_id: payload.fallback_model_id ?? null,
-      temperature_preset: payload.temperature_preset ?? "balance",
-      temperature_value:
-        payload.temperature_value !== undefined ? payload.temperature_value : 0.5,
+      temperature_preset: preset,
+      temperature_value: normalizedTemp,
       personality_preset: payload.personality_preset ?? "professional",
       system_prompt:
         payload.system_prompt ??
@@ -141,10 +229,20 @@ export const api = {
   },
 
   async updateAgent(id: string, patch: Partial<Agent>): Promise<Agent> {
+    const normalizedPatch: Partial<Agent> =
+      patch.temperature_preset !== undefined
+        ? {
+            ...patch,
+            temperature_value:
+              patch.temperature_preset === "custom"
+                ? (patch.temperature_value ?? 0.5)
+                : null,
+          }
+        : patch;
     if (!USE_MOCKS) {
       return requestJson<Agent>(`/api/agents/${id}`, {
         method: "PUT",
-        body: JSON.stringify(patch),
+        body: JSON.stringify(normalizedPatch),
       });
     }
     await wait();
@@ -154,7 +252,7 @@ export const api = {
     }
     const updated: Agent = {
       ...store.agents[index],
-      ...patch,
+      ...normalizedPatch,
       id,
       updated_at: new Date().toISOString(),
     };
@@ -162,10 +260,146 @@ export const api = {
     return structuredClone(updated);
   },
 
-  async getKnowledge(): Promise<KnowledgeSource[]> {
-    if (!USE_MOCKS) return requestJson<KnowledgeSource[]>("/api/knowledge");
+  async deleteAgent(id: string): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(`/api/agents/${id}`, { method: "DELETE" });
+      return;
+    }
     await wait();
-    return structuredClone(store.knowledge);
+    store.agents = store.agents.filter((agent) => agent.id !== id);
+  },
+
+  async getKnowledgeFolders(): Promise<KnowledgeFolder[]> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeFolder[]>("/api/knowledge/folders");
+    }
+    await wait();
+    return structuredClone(store.folders);
+  },
+
+  async createKnowledgeFolder(
+    payload: CreateFolderPayload
+  ): Promise<KnowledgeFolder> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeFolder>("/api/knowledge/folders", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait();
+    const now = new Date().toISOString();
+    const created: KnowledgeFolder = {
+      id: `fld_${Date.now().toString(36)}`,
+      workspace_id: "ws_default",
+      parent_id: payload.parent_id ?? null,
+      name: payload.name.trim(),
+      created_at: now,
+      updated_at: now,
+    };
+    store.folders = [...store.folders, created];
+    return structuredClone(created);
+  },
+
+  async updateKnowledgeFolder(
+    folderId: string,
+    payload: UpdateFolderPayload
+  ): Promise<KnowledgeFolder> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeFolder>(`/api/knowledge/folders/${folderId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait();
+    const index = store.folders.findIndex((f) => f.id === folderId);
+    if (index === -1) {
+      throw new Error(`Folder '${folderId}' not found`);
+    }
+    const updated: KnowledgeFolder = {
+      ...store.folders[index],
+      ...payload,
+      name: payload.name !== undefined ? payload.name.trim() : store.folders[index].name,
+      updated_at: new Date().toISOString(),
+    };
+    store.folders[index] = updated;
+    return structuredClone(updated);
+  },
+
+  async deleteKnowledgeFolder(folderId: string): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(`/api/knowledge/folders/${folderId}`, {
+        method: "DELETE",
+      });
+      return;
+    }
+    await wait();
+    store.folders = store.folders.filter((f) => f.id !== folderId);
+  },
+
+  async moveKnowledgeSource(
+    sourceId: string,
+    folderId: string | null
+  ): Promise<KnowledgeSource> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeSource>(`/api/knowledge/${sourceId}/move`, {
+        method: "PATCH",
+        body: JSON.stringify({ folder_id: folderId }),
+      });
+    }
+    await wait();
+    const index = store.knowledge.findIndex((ks) => ks.id === sourceId);
+    if (index === -1) {
+      throw new Error(`Knowledge source '${sourceId}' not found`);
+    }
+    const updated: KnowledgeSource = {
+      ...store.knowledge[index],
+      folder_id: folderId,
+    };
+    store.knowledge[index] = updated;
+    return structuredClone(updated);
+  },
+
+  async getKnowledge(q?: string): Promise<KnowledgeSource[]> {
+    const trimmed = q?.trim() ?? "";
+    if (!USE_MOCKS) {
+      const suffix = trimmed ? `?q=${encodeURIComponent(trimmed)}` : "";
+      return requestJson<KnowledgeSource[]>(`/api/knowledge${suffix}`);
+    }
+    await wait();
+    const list = structuredClone(store.knowledge);
+    if (!trimmed) return list;
+    const lower = trimmed.toLowerCase();
+    return list.filter(
+      (item) =>
+        item.title.toLowerCase().includes(lower) ||
+        item.content_preview.toLowerCase().includes(lower)
+    );
+  },
+
+  async getKnowledgeDetail(sourceId: string): Promise<KnowledgeSourceDetail> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeSourceDetail>(`/api/knowledge/${sourceId}`);
+    }
+    await wait();
+    const found = store.knowledge.find((item) => item.id === sourceId);
+    if (!found) {
+      throw new Error(`Knowledge source '${sourceId}' not found`);
+    }
+    return {
+      ...structuredClone(found),
+      content_hash: null,
+      embedding_model: "local/mock",
+      error_message: null,
+      updated_at: found.created_at,
+      chunks: [
+        {
+          id: `kc_${found.id}_0`,
+          chunk_index: 0,
+          content: found.content_preview,
+          token_count: found.content_preview.split(/\s+/).filter(Boolean).length,
+        },
+      ],
+    };
   },
 
   async listKnowledgeSources(): Promise<KnowledgeSource[]> {
@@ -174,21 +408,44 @@ export const api = {
 
   async createKnowledge(payload: CreateKnowledgePayload): Promise<KnowledgeSource> {
     if (!USE_MOCKS) {
+      if (payload.file) {
+        const formData = new FormData();
+        formData.append("file", payload.file);
+        if (payload.title?.trim()) {
+          formData.append("title", payload.title.trim());
+        }
+        if (payload.folder_id) {
+          formData.append("folder_id", payload.folder_id);
+        }
+        return requestJson<KnowledgeSource>("/api/knowledge", {
+          method: "POST",
+          body: formData,
+        });
+      }
       return requestJson<KnowledgeSource>("/api/knowledge", {
         method: "POST",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          title: (payload.title ?? "").trim(),
+          source_type: payload.source_type ?? "text",
+          content: (payload.content ?? "").trim(),
+          folder_id: payload.folder_id ?? null,
+        }),
       });
     }
     await wait(120);
-    const cleaned = payload.content.trim();
+    const cleaned = (payload.content ?? "").trim();
     const preview =
       cleaned.length > 180 ? `${cleaned.slice(0, 177)}...` : cleaned;
     const chunkCount = Math.max(1, Math.ceil(cleaned.length / 450));
+    const derivedType: "text" | "pdf" =
+      payload.source_type ??
+      (payload.file?.name.toLowerCase().endsWith(".pdf") ? "pdf" : "text");
 
     const created: KnowledgeSource = {
       id: `ks_${Date.now().toString(36)}`,
-      title: payload.title.trim(),
-      source_type: payload.source_type,
+      folder_id: payload.folder_id ?? null,
+      title: (payload.title ?? payload.file?.name ?? "Untitled Source").trim(),
+      source_type: derivedType,
       content_preview: preview || "Uploaded document indexed for retrieval.",
       chunk_count: chunkCount,
       status: "ready",
@@ -217,12 +474,15 @@ export const api = {
     agentId: string,
     knowledgeId: string,
     enabled?: boolean
-  ): Promise<Agent> {
+  ): Promise<AgentToggleResult> {
     if (!USE_MOCKS) {
-      return requestJson<Agent>(`/api/agents/${agentId}/knowledge/${knowledgeId}`, {
-        method: "PUT",
-        body: JSON.stringify({ enabled }),
-      });
+      return requestJson<AgentToggleResult>(
+        `/api/agents/${agentId}/knowledge/${knowledgeId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ is_enabled: enabled }),
+        }
+      );
     }
     await wait(40);
     const index = store.agents.findIndex((agent) => agent.id === agentId);
@@ -236,19 +496,102 @@ export const api = {
       ? Array.from(new Set([...current.enabled_knowledge_ids, knowledgeId]))
       : current.enabled_knowledge_ids.filter((id) => id !== knowledgeId);
 
-    const updated: Agent = {
+    store.agents[index] = {
       ...current,
       enabled_knowledge_ids: nextIds,
       updated_at: new Date().toISOString(),
     };
-    store.agents[index] = updated;
-    return structuredClone(updated);
+    return {
+      agent_id: agentId,
+      source_id: knowledgeId,
+      is_enabled: shouldEnable,
+    };
   },
 
-  async getSkills(): Promise<Skill[]> {
-    if (!USE_MOCKS) return requestJson<Skill[]>("/api/skills");
+  async clearAgentKnowledgeOverride(
+    agentId: string,
+    knowledgeId: string
+  ): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(`/api/agents/${agentId}/knowledge/${knowledgeId}`, {
+        method: "DELETE",
+      });
+      return;
+    }
+    await wait(40);
+    const index = store.agents.findIndex((agent) => agent.id === agentId);
+    if (index === -1) return;
+    const current = store.agents[index];
+    const nextOverrides = { ...(current.knowledge_overrides ?? {}) };
+    delete nextOverrides[knowledgeId];
+    store.agents[index] = {
+      ...current,
+      enabled_knowledge_ids: current.enabled_knowledge_ids.filter(
+        (id) => id !== knowledgeId
+      ),
+      knowledge_overrides: nextOverrides,
+      updated_at: new Date().toISOString(),
+    };
+  },
+
+  async toggleAgentFolder(
+    agentId: string,
+    folderId: string,
+    isEnabled: boolean | null
+  ): Promise<AgentFolderToggleResult> {
+    if (!USE_MOCKS) {
+      return requestJson<AgentFolderToggleResult>(
+        `/api/agents/${agentId}/folders/${folderId}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ is_enabled: isEnabled }),
+        }
+      );
+    }
+    await wait(40);
+    const index = store.agents.findIndex((agent) => agent.id === agentId);
+    if (index === -1) {
+      throw new Error(`Agent not found: ${agentId}`);
+    }
+    const current = store.agents[index];
+    const nextRules = { ...(current.knowledge_folder_rules ?? {}) };
+    if (isEnabled === null) {
+      delete nextRules[folderId];
+    } else {
+      nextRules[folderId] = isEnabled;
+    }
+    store.agents[index] = {
+      ...current,
+      knowledge_folder_rules: nextRules,
+      updated_at: new Date().toISOString(),
+    };
+    return {
+      agent_id: agentId,
+      folder_id: folderId,
+      is_enabled: isEnabled,
+    };
+  },
+
+  async getSkills(q?: string): Promise<Skill[]> {
+    const trimmed = q?.trim() ?? "";
+    if (!USE_MOCKS) {
+      const suffix = trimmed ? `?q=${encodeURIComponent(trimmed)}` : "";
+      return requestJson<Skill[]>(`/api/skills${suffix}`);
+    }
     await wait();
-    return structuredClone(store.skills);
+    const list = structuredClone(store.skills);
+    if (!trimmed) return list;
+    const lower = trimmed.toLowerCase();
+    return list.filter(
+      (item) =>
+        item.name.toLowerCase().includes(lower) ||
+        item.slug.toLowerCase().includes(lower)
+    );
+  },
+
+  async getSkill(id: string): Promise<Skill | null> {
+    const list = await this.getSkills();
+    return list.find((item) => item.id === id) ?? null;
   },
 
   async listSkills(): Promise<Skill[]> {
@@ -264,9 +607,17 @@ export const api = {
     }
     await wait();
     const now = new Date().toISOString();
+    const cleanName = payload.name.trim();
+    const slug = payload.slug
+      ? toKebabSlug(payload.slug)
+      : toKebabSlug(cleanName);
+    if (store.skills.some((item) => item.slug.toLowerCase() === slug)) {
+      throw new Error(`Skill slug '${slug}' already exists in workspace`);
+    }
     const created: Skill = {
       id: `sk_${Date.now().toString(36)}`,
-      name: payload.name.trim(),
+      slug,
+      name: cleanName,
       description: payload.description.trim(),
       instructions: payload.instructions.trim(),
       created_at: now,
@@ -276,11 +627,18 @@ export const api = {
     return structuredClone(created);
   },
 
-  async updateSkill(id: string, payload: SaveSkillPayload): Promise<Skill> {
+  async updateSkill(
+    id: string,
+    payload: Omit<SaveSkillPayload, "slug">
+  ): Promise<Skill> {
     if (!USE_MOCKS) {
       return requestJson<Skill>(`/api/skills/${id}`, {
         method: "PUT",
-        body: JSON.stringify(payload),
+        body: JSON.stringify({
+          name: payload.name,
+          description: payload.description,
+          instructions: payload.instructions,
+        }),
       });
     }
     await wait();
@@ -316,11 +674,11 @@ export const api = {
     agentId: string,
     skillId: string,
     enabled?: boolean
-  ): Promise<Agent> {
+  ): Promise<AgentToggleResult> {
     if (!USE_MOCKS) {
-      return requestJson<Agent>(`/api/agents/${agentId}/skills/${skillId}`, {
-        method: "PUT",
-        body: JSON.stringify({ enabled }),
+      return requestJson<AgentToggleResult>(`/api/agents/${agentId}/skills/${skillId}`, {
+        method: "PATCH",
+        body: JSON.stringify({ is_enabled: enabled }),
       });
     }
     await wait(40);
@@ -335,13 +693,16 @@ export const api = {
       ? Array.from(new Set([...current.enabled_skill_ids, skillId]))
       : current.enabled_skill_ids.filter((id) => id !== skillId);
 
-    const updated: Agent = {
+    store.agents[index] = {
       ...current,
       enabled_skill_ids: nextIds,
       updated_at: new Date().toISOString(),
     };
-    store.agents[index] = updated;
-    return structuredClone(updated);
+    return {
+      agent_id: agentId,
+      skill_id: skillId,
+      is_enabled: shouldEnable,
+    };
   },
 
   async getModels(): Promise<ModelConfig[]> {
@@ -356,8 +717,8 @@ export const api = {
 
   async toggleModel(id: string, isActive?: boolean): Promise<ModelConfig> {
     if (!USE_MOCKS) {
-      return requestJson<ModelConfig>(`/api/models/${encodeURIComponent(id)}`, {
-        method: "PUT",
+      return requestJson<ModelConfig>(`/api/models/${id}/toggle`, {
+        method: "PATCH",
         body: JSON.stringify({ is_active: isActive }),
       });
     }
@@ -408,7 +769,15 @@ export const api = {
 
   async getChannelConfig(): Promise<WebWidgetChannelConfig> {
     if (!USE_MOCKS) {
-      return requestJson<WebWidgetChannelConfig>("/api/channels/web-widget");
+      try {
+        const raw = window.localStorage.getItem(WIDGET_CONFIG_STORAGE_KEY);
+        if (raw) {
+          return JSON.parse(raw) as WebWidgetChannelConfig;
+        }
+      } catch {
+        return structuredClone(store.widgetConfig);
+      }
+      return structuredClone(store.widgetConfig);
     }
     await wait();
     return structuredClone(store.widgetConfig);
@@ -418,10 +787,14 @@ export const api = {
     patch: Partial<WebWidgetChannelConfig>
   ): Promise<WebWidgetChannelConfig> {
     if (!USE_MOCKS) {
-      return requestJson<WebWidgetChannelConfig>("/api/channels/web-widget", {
-        method: "PUT",
-        body: JSON.stringify(patch),
-      });
+      const current = await this.getChannelConfig();
+      const updated: WebWidgetChannelConfig = { ...current, ...patch };
+      try {
+        window.localStorage.setItem(WIDGET_CONFIG_STORAGE_KEY, JSON.stringify(updated));
+      } catch {
+        return updated;
+      }
+      return updated;
     }
     await wait(40);
     store.widgetConfig = { ...store.widgetConfig, ...patch };

@@ -1,4 +1,5 @@
 import type { PersonalityPreset } from "../../types/kaio";
+import { formatWordCharCount } from "../../utils/format";
 
 interface SystemPromptTabProps {
   personalityPreset: PersonalityPreset;
@@ -41,7 +42,7 @@ export function SystemPromptTab({
   }
 
   return (
-    <section className="rounded-lg border border-outline bg-card p-5 space-y-4">
+    <section className="rounded-lg border border-outline bg-card p-4 space-y-3.5">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
           <h2 className="text-sm font-semibold text-ink">System Prompt</h2>
@@ -93,7 +94,7 @@ export function SystemPromptTab({
           TONE <span className="text-[#4B5565]">·</span>{" "}
           <span className="uppercase text-ink">{personalityPreset}</span>
         </span>
-        <span>{systemPrompt.length} chars</span>
+        <span>{formatWordCharCount(systemPrompt)}</span>
       </div>
     </section>
   );

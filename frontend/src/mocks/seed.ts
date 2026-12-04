@@ -67,6 +67,7 @@ export const SEED_KNOWLEDGE_SOURCES: KnowledgeSource[] = [
 export const SEED_SKILLS: Skill[] = [
   {
     id: "sk_enterprise_discovery",
+    slug: "enterprise-discovery",
     name: "Enterprise Discovery",
     description:
       "Qualifies B2B prospects by capturing team size, cloud stack, and deployment timeline before recommending a scope.",
@@ -77,6 +78,7 @@ export const SEED_SKILLS: Skill[] = [
   },
   {
     id: "sk_objection_handling",
+    slug: "objection-handling",
     name: "Objection Handling",
     description:
       "Addresses security, data residency, and multi-model vendor lock-in questions using grounded Klaudsense architecture facts.",
@@ -87,6 +89,7 @@ export const SEED_SKILLS: Skill[] = [
   },
   {
     id: "sk_meeting_booking",
+    slug: "meeting-booking",
     name: "Meeting Booking",
     description:
       "Guides qualified visitors to schedule a technical scoping session with the Klaudsense solutions team.",

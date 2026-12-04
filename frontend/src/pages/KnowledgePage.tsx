@@ -1,11 +1,35 @@
-import { useCallback, useEffect, useState } from "react";
-import { Plus, Trash2, Upload, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  ChevronDown,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderInput,
+  FolderOpen,
+  FolderPlus,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  Upload,
+  X,
+} from "lucide-react";
+import { Link } from "react-router-dom";
+import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api } from "../lib/api";
-import type { KnowledgeSource } from "../types/kaio";
+import type { KnowledgeFolder, KnowledgeSource } from "../types/kaio";
 import { formatDateTime } from "../utils/format";
+import {
+  buildKnowledgeTree,
+  getDescendantFolderIds,
+  getFolderOptions,
+  type FolderTreeNode,
+} from "../utils/knowledgeTree";
 
 type AddMode = "text" | "pdf";
+type FolderModalMode = "create" | "rename" | "move";
 
 function KnowledgeEmptyGraphic() {
   return (
@@ -45,24 +69,47 @@ function KnowledgeEmptyGraphic() {
 
 export function KnowledgePage() {
   const [sources, setSources] = useState<KnowledgeSource[]>([]);
+  const [folders, setFolders] = useState<KnowledgeFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
+  const hasLoadedOnce = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
   const [mode, setMode] = useState<AddMode>("text");
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [targetFolderId, setTargetFolderId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  const loadKnowledge = useCallback(async () => {
+  const [folderModalOpen, setFolderModalOpen] = useState(false);
+  const [folderModalMode, setFolderModalMode] = useState<FolderModalMode>("create");
+  const [activeFolder, setActiveFolder] = useState<KnowledgeFolder | null>(null);
+  const [folderNameInput, setFolderNameInput] = useState("");
+  const [folderParentInput, setFolderParentInput] = useState<string>("");
+  const [folderSubmitting, setFolderSubmitting] = useState(false);
+  const [folderModalError, setFolderModalError] = useState<string | null>(null);
+
+  const [moveDocTarget, setMoveDocTarget] = useState<KnowledgeSource | null>(null);
+  const [moveDocFolderId, setMoveDocFolderId] = useState<string>("");
+  const [moveDocSubmitting, setMoveDocSubmitting] = useState(false);
+  const [moveDocError, setMoveDocError] = useState<string | null>(null);
+
+  const loadKnowledge = useCallback(async (q?: string) => {
     setLoading(true);
     setError(null);
     try {
-      const list = await api.getKnowledge();
-      setSources(list);
+      const [sourceList, folderList] = await Promise.all([
+        api.getKnowledge(q),
+        api.getKnowledgeFolders(),
+      ]);
+      setSources(sourceList);
+      setFolders(folderList);
+      hasLoadedOnce.current = true;
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load knowledge sources."
@@ -76,24 +123,122 @@ export function KnowledgePage() {
     void loadKnowledge();
   }, [loadKnowledge]);
 
+  const trimmedQuery = searchQuery.trim();
+
   useEffect(() => {
-    if (!modalOpen) return;
+    if (!hasLoadedOnce.current) return;
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
+        const list = await api.getKnowledge(trimmedQuery);
+        if (!cancelled) {
+          setSources(list);
+          setError(null);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(
+            err instanceof Error ? err.message : "Failed to search knowledge sources."
+          );
+        }
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [trimmedQuery]);
+
+  useEffect(() => {
+    if (!modalOpen && !folderModalOpen && !moveDocTarget) return;
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") {
         setModalOpen(false);
+        setFolderModalOpen(false);
+        setMoveDocTarget(null);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [modalOpen]);
+  }, [modalOpen, folderModalOpen, moveDocTarget]);
 
-  function openAddModal() {
+  const filteredSources = useMemo(() => {
+    const q = trimmedQuery.toLowerCase();
+    if (!q) return sources;
+    return sources.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        item.content_preview.toLowerCase().includes(q)
+    );
+  }, [sources, trimmedQuery]);
+
+  const { roots, rootDocs } = useMemo(() => {
+    const built = buildKnowledgeTree(folders, filteredSources);
+    if (!trimmedQuery) return built;
+    const pruneEmptyNodes = (nodes: FolderTreeNode[]): FolderTreeNode[] =>
+      nodes
+        .map((node) => ({
+          ...node,
+          children: pruneEmptyNodes(node.children),
+        }))
+        .filter((node) => node.docs.length > 0 || node.children.length > 0);
+    return {
+      ...built,
+      roots: pruneEmptyNodes(built.roots),
+    };
+  }, [folders, filteredSources, trimmedQuery]);
+
+  const folderOptions = useMemo(() => getFolderOptions(folders), [folders]);
+
+  const blockedMoveParents = useMemo(() => {
+    if (folderModalMode !== "move" || !activeFolder) {
+      return new Set<string>();
+    }
+    return getDescendantFolderIds(folders, activeFolder.id);
+  }, [folders, folderModalMode, activeFolder]);
+
+  function toggleFolderExpand(folderId: string) {
+    setCollapsedFolders((prev) => ({
+      ...prev,
+      [folderId]: !prev[folderId],
+    }));
+  }
+
+  function openAddModal(presetFolderId = "") {
     setMode("text");
     setTitle("");
     setContent("");
     setSelectedFile(null);
+    setTargetFolderId(presetFolderId);
     setModalError(null);
     setModalOpen(true);
+  }
+
+  function openCreateFolderModal(parentId = "") {
+    setFolderModalMode("create");
+    setActiveFolder(null);
+    setFolderNameInput("");
+    setFolderParentInput(parentId);
+    setFolderModalError(null);
+    setFolderModalOpen(true);
+  }
+
+  function openRenameFolderModal(folder: KnowledgeFolder) {
+    setFolderModalMode("rename");
+    setActiveFolder(folder);
+    setFolderNameInput(folder.name);
+    setFolderParentInput(folder.parent_id ?? "");
+    setFolderModalError(null);
+    setFolderModalOpen(true);
+  }
+
+  function openMoveFolderModal(folder: KnowledgeFolder) {
+    setFolderModalMode("move");
+    setActiveFolder(folder);
+    setFolderNameInput(folder.name);
+    setFolderParentInput(folder.parent_id ?? "");
+    setFolderModalError(null);
+    setFolderModalOpen(true);
   }
 
   async function handleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
@@ -102,19 +247,19 @@ export function KnowledgePage() {
     setModalError(null);
     if (!file) return;
 
-    const cleanName = file.name.replace(/\.(txt|pdf)$/i, "");
+    const cleanName = file.name.replace(/\.(txt|md|pdf)$/i, "");
     if (!title.trim()) {
       setTitle(cleanName);
     }
 
-    if (file.name.toLowerCase().endsWith(".txt")) {
+    if (
+      file.name.toLowerCase().endsWith(".txt") ||
+      file.name.toLowerCase().endsWith(".md")
+    ) {
       const text = await file.text();
       setContent(text);
     } else {
-      const kb = Math.max(1, Math.round(file.size / 1024));
-      setContent(
-        `Indexed PDF document "${file.name}" (${kb} KB). Ready for retrieval chunks across attached agents.`
-      );
+      setContent("");
     }
   }
 
@@ -122,7 +267,7 @@ export function KnowledgePage() {
     event.preventDefault();
     if (submitting) return;
 
-    if (!title.trim()) {
+    if (mode === "text" && !title.trim()) {
       setModalError("Title is required.");
       return;
     }
@@ -133,24 +278,32 @@ export function KnowledgePage() {
     }
 
     if (mode === "pdf" && !selectedFile) {
-      setModalError("Select a .txt or .pdf file.");
+      setModalError("Select a .txt, .md, or .pdf file.");
       return;
     }
 
     setSubmitting(true);
     setModalError(null);
     try {
-      const sourceType: "text" | "pdf" =
-        mode === "pdf" && selectedFile?.name.toLowerCase().endsWith(".pdf")
-          ? "pdf"
-          : "text";
-
-      const created = await api.createKnowledge({
-        title: title.trim(),
-        source_type: sourceType,
-        content: content.trim(),
-      });
+      const folderId = targetFolderId || null;
+      const created =
+        mode === "pdf" && selectedFile
+          ? await api.createKnowledge({
+              title: title.trim() || undefined,
+              file: selectedFile,
+              content: content.trim(),
+              folder_id: folderId,
+            })
+          : await api.createKnowledge({
+              title: title.trim(),
+              source_type: "text",
+              content: content.trim(),
+              folder_id: folderId,
+            });
       setSources((prev) => [created, ...prev]);
+      if (folderId) {
+        setCollapsedFolders((prev) => ({ ...prev, [folderId]: false }));
+      }
       setModalOpen(false);
     } catch (err) {
       setModalError(
@@ -161,9 +314,106 @@ export function KnowledgePage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (deletingId) return;
-    setDeletingId(id);
+  async function handleFolderSubmit(event: React.FormEvent) {
+    event.preventDefault();
+    if (folderSubmitting) return;
+
+    if (folderModalMode !== "move" && !folderNameInput.trim()) {
+      setFolderModalError("Folder name is required.");
+      return;
+    }
+
+    setFolderSubmitting(true);
+    setFolderModalError(null);
+    try {
+      if (folderModalMode === "create") {
+        const created = await api.createKnowledgeFolder({
+          name: folderNameInput.trim(),
+          parent_id: folderParentInput || null,
+        });
+        setFolders((prev) => [...prev, created]);
+        if (created.parent_id) {
+          setCollapsedFolders((prev) => ({
+            ...prev,
+            [created.parent_id as string]: false,
+          }));
+        }
+      } else if (folderModalMode === "rename" && activeFolder) {
+        const updated = await api.updateKnowledgeFolder(activeFolder.id, {
+          name: folderNameInput.trim(),
+        });
+        setFolders((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+      } else if (folderModalMode === "move" && activeFolder) {
+        const updated = await api.updateKnowledgeFolder(activeFolder.id, {
+          parent_id: folderParentInput || null,
+        });
+        setFolders((prev) =>
+          prev.map((item) => (item.id === updated.id ? updated : item))
+        );
+      }
+      setFolderModalOpen(false);
+    } catch (err) {
+      setFolderModalError(
+        err instanceof Error ? err.message : "Failed to save folder changes."
+      );
+    } finally {
+      setFolderSubmitting(false);
+    }
+  }
+
+  async function handleDeleteFolder(folder: KnowledgeFolder) {
+    if (busyId) return;
+    setBusyId(folder.id);
+    setError(null);
+    try {
+      await api.deleteKnowledgeFolder(folder.id);
+      setFolders((prev) => prev.filter((item) => item.id !== folder.id));
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to delete knowledge folder."
+      );
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  function openMoveSourceModal(source: KnowledgeSource) {
+    setMoveDocTarget(source);
+    setMoveDocFolderId(source.folder_id ?? "");
+    setMoveDocError(null);
+  }
+
+  async function handleConfirmMoveSource(event: React.FormEvent) {
+    event.preventDefault();
+    if (!moveDocTarget || moveDocSubmitting) return;
+    setMoveDocSubmitting(true);
+    setMoveDocError(null);
+    try {
+      const updated = await api.moveKnowledgeSource(
+        moveDocTarget.id,
+        moveDocFolderId || null
+      );
+      setSources((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+      if (moveDocFolderId) {
+        setCollapsedFolders((prev) => ({ ...prev, [moveDocFolderId]: false }));
+      }
+      setMoveDocTarget(null);
+    } catch (err) {
+      setMoveDocError(
+        err instanceof Error ? err.message : "Failed to move knowledge source."
+      );
+    } finally {
+      setMoveDocSubmitting(false);
+    }
+  }
+
+  async function handleDeleteSource(id: string) {
+    if (busyId) return;
+    setBusyId(id);
     setError(null);
     try {
       await api.deleteKnowledge(id);
@@ -173,42 +423,284 @@ export function KnowledgePage() {
         err instanceof Error ? err.message : "Failed to delete knowledge source."
       );
     } finally {
-      setDeletingId(null);
+      setBusyId(null);
     }
   }
 
+  function renderSourceRow(source: KnowledgeSource, depth: number) {
+    const isBusy = busyId === source.id;
+    const indentPx = 20 + depth * 20;
+
+    return (
+      <div
+        key={source.id}
+        style={{ paddingLeft: `${indentPx}px` }}
+        className="flex items-center justify-between gap-3 pr-4 py-3 transition-colors duration-100 hover:bg-elevated"
+      >
+        <Link
+          to={`/knowledge/${source.id}`}
+          className="group flex min-w-0 flex-1 items-start gap-3 focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted group-hover:border-[#2E3648] group-hover:text-ink">
+            <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-[13px] font-medium text-ink group-hover:text-white">
+                {source.title}
+              </p>
+              <span className="rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
+                {source.source_type}
+              </span>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {source.chunk_count} chunks
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase ${
+                  source.status === "ready"
+                    ? "text-success"
+                    : source.status === "error" || source.status === "failed"
+                      ? "text-red-300"
+                      : "text-amber-300"
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    source.status === "ready"
+                      ? "bg-success"
+                      : source.status === "error" || source.status === "failed"
+                        ? "bg-red-400"
+                        : "bg-amber-400"
+                  }`}
+                  aria-hidden="true"
+                />
+                {source.status}
+              </span>
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {formatDateTime(source.created_at)}
+              </span>
+            </div>
+            <p className="mt-0.5 truncate text-xs text-ink-muted">
+              {source.content_preview}
+            </p>
+          </div>
+        </Link>
+
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => openMoveSourceModal(source)}
+            disabled={isBusy}
+            aria-label={`Move ${source.title}`}
+            title="Move document"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink disabled:opacity-50"
+          >
+            <FolderInput className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleDeleteSource(source.id)}
+            disabled={isBusy}
+            aria-label={`Delete ${source.title}`}
+            title="Delete knowledge source"
+            className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+          >
+            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  function renderFolderNode(node: FolderTreeNode): React.ReactNode {
+    const isCollapsed = Boolean(collapsedFolders[node.folder.id]);
+    const isBusy = busyId === node.folder.id;
+    const indentPx = 20 + node.depth * 20;
+
+    return (
+      <div key={node.folder.id}>
+        <div
+          style={{ paddingLeft: `${indentPx}px` }}
+          className="flex flex-wrap items-center justify-between gap-3 bg-surface/40 pr-5 py-3 transition-colors duration-100 hover:bg-elevated"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => toggleFolderExpand(node.folder.id)}
+              aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.folder.name}`}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-card hover:text-ink"
+            >
+              {isCollapsed ? (
+                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+              )}
+            </button>
+
+            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-active-nav-border bg-active-nav text-primary">
+              {isCollapsed ? (
+                <Folder className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              ) : (
+                <FolderOpen className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              )}
+            </span>
+
+            <span className="truncate text-[13px] font-semibold text-ink">
+              {node.folder.name}
+            </span>
+
+            <span className="rounded-sm border border-outline bg-card px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+              {node.totalDocCount} DOCS
+            </span>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openCreateFolderModal(node.folder.id)}
+              title="New subfolder"
+              aria-label={`New subfolder inside ${node.folder.name}`}
+              className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
+            >
+              <FolderPlus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              Sub
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAddModal(node.folder.id)}
+              title="Add document to folder"
+              aria-label={`Add document to ${node.folder.name}`}
+              className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
+            >
+              <Plus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              Doc
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openRenameFolderModal(node.folder)}
+              title="Rename folder"
+              aria-label={`Rename ${node.folder.name}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
+            >
+              <Pencil className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openMoveFolderModal(node.folder)}
+              title="Move folder"
+              aria-label={`Move ${node.folder.name}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
+            >
+              <FolderInput className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDeleteFolder(node.folder)}
+              disabled={isBusy}
+              title="Delete empty folder"
+              aria-label={`Delete folder ${node.folder.name}`}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded border ${DELETE_ICON_BTN_CLASS}`}
+            >
+              <Trash2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {!isCollapsed && (
+          <>
+            {node.children.map((child) => renderFolderNode(child))}
+            {node.docs.map((doc) => renderSourceRow(doc, node.depth + 1))}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  const hasContent =
+    trimmedQuery.length > 0
+      ? filteredSources.length > 0
+      : folders.length > 0 || sources.length > 0;
+
   return (
-    <div className="h-full w-full overflow-y-auto px-5 py-6 md:px-8 md:py-7">
-      <div className="mx-auto w-full max-w-7xl space-y-6">
-        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+    <div className="h-full w-full overflow-y-auto px-4 py-4 md:px-6 md:py-5">
+      <div className="mx-auto w-full max-w-[1440px] space-y-4">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="font-mono text-[11px] font-medium leading-4 tracking-[0.08em] uppercase text-ink-muted">
               AI ENGINE
             </p>
-            <h1 className="mt-1 text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
+            <h1 className="mt-0.5 text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
               Knowledge
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={openAddModal}
-            className="inline-flex h-9 items-center gap-1.5 self-start rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover sm:self-auto"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            Add knowledge
-          </button>
+          <div className="flex items-center gap-2.5 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => openCreateFolderModal("")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+            >
+              <FolderPlus className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+              New folder
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openAddModal("")}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              Add knowledge
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <label htmlFor="knowledge-search" className="sr-only">
+            Search knowledge documents by title or content
+          </label>
+          <div className="relative flex items-center">
+            <Search
+              className="pointer-events-none absolute left-3.5 h-4 w-4 text-ink-muted"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+            <input
+              id="knowledge-search"
+              type="search"
+              value={searchQuery}
+              onChange={(event) => setSearchQuery(event.target.value)}
+              placeholder="Search knowledge by title or preview..."
+              className="h-9 w-full rounded-md border border-outline bg-card pr-9 pl-10 text-[13px] text-ink placeholder-ink-muted transition-colors duration-100 focus:border-primary focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                aria-label="Clear search"
+                className="absolute right-2.5 flex h-6 w-6 items-center justify-center rounded text-ink-muted hover:text-ink"
+              >
+                <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+              </button>
+            )}
+          </div>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="flex flex-col gap-3 rounded-lg border border-red-500/30 bg-card p-5 sm:flex-row sm:items-center sm:justify-between"
+            className="flex flex-col gap-3 rounded-lg border border-red-500/30 bg-card p-4 sm:flex-row sm:items-center sm:justify-between"
           >
             <p className="text-[13px] text-red-300">{error}</p>
             <button
               type="button"
-              onClick={() => void loadKnowledge()}
+              onClick={() => void loadKnowledge(trimmedQuery)}
               className="inline-flex h-8 shrink-0 items-center rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink"
             >
               Retry
@@ -221,21 +713,41 @@ export function KnowledgePage() {
             {[0, 1, 2].map((slot) => (
               <div
                 key={slot}
-                className="h-16 animate-pulse rounded-lg border border-outline bg-card"
+                className="h-14 animate-pulse rounded-lg border border-outline bg-card"
               />
             ))}
           </div>
         )}
 
-        {!loading && !error && sources.length === 0 && (
+        {!loading && !error && !hasContent && trimmedQuery.length > 0 && (
+          <div className="flex flex-col items-start justify-between gap-4 rounded-lg border border-outline bg-card p-5 sm:flex-row sm:items-center">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                No documents matching "{trimmedQuery}"
+              </h2>
+              <p className="mt-1 text-xs text-ink-muted">
+                Clear your search filter to view all folders and documents.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink"
+            >
+              Reset search
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && !hasContent && trimmedQuery.length === 0 && (
           <EmptyState
             illustration={<KnowledgeEmptyGraphic />}
             title="No knowledge sources"
-            description="Paste documentation or upload .txt and .pdf files to make grounded context available across agents."
+            description="Organize documentation in nested folders or upload .txt, .md, and .pdf files for RAG grounding."
             action={
               <button
                 type="button"
-                onClick={openAddModal}
+                onClick={() => openAddModal("")}
                 className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover"
               >
                 Add knowledge
@@ -244,88 +756,24 @@ export function KnowledgePage() {
           />
         )}
 
-        {!loading && !error && sources.length > 0 && (
-          <div className="overflow-x-auto rounded-lg border border-outline bg-card">
-            <table className="w-full min-w-170 border-collapse text-left">
-              <thead>
-                <tr className="border-b border-outline font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
-                  <th className="px-5 py-3">Source</th>
-                  <th className="px-4 py-3">Type</th>
-                  <th className="px-4 py-3">Chunks</th>
-                  <th className="px-4 py-3">Status</th>
-                  <th className="px-4 py-3">Created</th>
-                  <th className="px-5 py-3 text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-outline">
-                {sources.map((source) => (
-                  <tr
-                    key={source.id}
-                    className="transition-colors duration-100 hover:bg-elevated"
-                  >
-                    <td className="px-5 py-3.5 max-w-md">
-                      <p className="text-[13px] font-medium text-ink">
-                        {source.title}
-                      </p>
-                      <p className="mt-0.5 truncate text-xs text-ink-muted">
-                        {source.content_preview}
-                      </p>
-                    </td>
+        {!loading && hasContent && (
+          <div className="overflow-hidden rounded-lg border border-outline bg-card divide-y divide-outline">
+            <div className="flex items-center justify-between px-4 py-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
+              <span>Library Tree</span>
+              <span className="tabular-nums">
+                {folders.length} FOLDERS · {filteredSources.length} SOURCES
+              </span>
+            </div>
 
-                    <td className="px-4 py-3.5">
-                      <span className="rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[11px] uppercase text-ink-muted">
-                        {source.source_type}
-                      </span>
-                    </td>
+            {roots.map((rootNode) => renderFolderNode(rootNode))}
 
-                    <td className="px-4 py-3.5 font-mono text-xs text-ink tabular-nums">
-                      {source.chunk_count}
-                    </td>
+            {rootDocs.length > 0 && roots.length > 0 && (
+              <div className="bg-surface/30 px-4 py-2 font-mono text-[10px] font-medium uppercase tracking-[0.08em] text-ink-muted">
+                Root Documents ({rootDocs.length})
+              </div>
+            )}
 
-                    <td className="px-4 py-3.5">
-                      <span
-                        className={`inline-flex items-center gap-1.5 rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[11px] uppercase ${
-                          source.status === "ready"
-                            ? "text-success"
-                            : "text-ink-muted"
-                        }`}
-                      >
-                        <span
-                          className={`h-1.5 w-1.5 rounded-full ${
-                            source.status === "ready"
-                              ? "bg-success"
-                              : "bg-ink-muted"
-                          }`}
-                          aria-hidden="true"
-                        />
-                        {source.status}
-                      </span>
-                    </td>
-
-                    <td className="px-4 py-3.5 font-mono text-xs text-ink-muted tabular-nums whitespace-nowrap">
-                      {formatDateTime(source.created_at)}
-                    </td>
-
-                    <td className="px-5 py-3.5 text-right">
-                      <button
-                        type="button"
-                        onClick={() => void handleDelete(source.id)}
-                        disabled={deletingId === source.id}
-                        aria-label={`Delete ${source.title}`}
-                        title="Delete knowledge source"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-red-500/40 hover:text-red-300 disabled:opacity-50"
-                      >
-                        <Trash2
-                          className="h-3.5 w-3.5"
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                        />
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            {rootDocs.map((source) => renderSourceRow(source, 0))}
           </div>
         )}
       </div>
@@ -411,6 +859,28 @@ export function KnowledgePage() {
                 />
               </div>
 
+              <div>
+                <label
+                  htmlFor="knowledge-folder-select"
+                  className="block text-[13px] font-medium text-ink"
+                >
+                  Folder
+                </label>
+                <select
+                  id="knowledge-folder-select"
+                  value={targetFolderId}
+                  onChange={(event) => setTargetFolderId(event.target.value)}
+                  className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none"
+                >
+                  <option value="">Root (No folder)</option>
+                  {folderOptions.map((opt) => (
+                    <option key={opt.id} value={opt.id}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
               {mode === "text" ? (
                 <div>
                   <label
@@ -434,7 +904,7 @@ export function KnowledgePage() {
                     htmlFor="knowledge-file-input"
                     className="block text-[13px] font-medium text-ink"
                   >
-                    Document file (.txt or .pdf)
+                    Document file (.txt, .md, or .pdf)
                   </label>
                   <label
                     htmlFor="knowledge-file-input"
@@ -448,18 +918,18 @@ export function KnowledgePage() {
                     <span className="mt-2 text-[13px] font-medium text-ink">
                       {selectedFile
                         ? selectedFile.name
-                        : "Choose a .txt or .pdf file"}
+                        : "Choose a .txt, .md, or .pdf file"}
                     </span>
                     <span className="mt-0.5 font-mono text-[11px] text-ink-muted">
                       {selectedFile
                         ? `${Math.max(1, Math.round(selectedFile.size / 1024))} KB`
-                        : "Simulated local chunking for MVP"}
+                        : "Extracts, chunks, and embeds on upload"}
                     </span>
                   </label>
                   <input
                     id="knowledge-file-input"
                     type="file"
-                    accept=".txt,.pdf,text/plain,application/pdf"
+                    accept=".txt,.md,.pdf,text/plain,text/markdown,application/pdf"
                     onChange={(event) => void handleFileChange(event)}
                     className="sr-only"
                   />
@@ -486,6 +956,268 @@ export function KnowledgePage() {
                   className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
                 >
                   {submitting ? "Indexing..." : "Add source"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {folderModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="folder-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={() => setFolderModalOpen(false)}
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 w-full max-w-md rounded-lg border border-outline bg-card">
+            <div className="flex items-center justify-between border-b border-outline px-5 py-4">
+              <div>
+                <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-ink-muted">
+                  KNOWLEDGE FOLDERS
+                </p>
+                <h2
+                  id="folder-modal-title"
+                  className="mt-0.5 text-base font-semibold tracking-[-0.015em] text-ink"
+                >
+                  {folderModalMode === "create"
+                    ? "Create folder"
+                    : folderModalMode === "rename"
+                      ? "Rename folder"
+                      : "Move folder"}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFolderModalOpen(false)}
+                aria-label="Close folder modal"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink"
+              >
+                <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleFolderSubmit(e)}
+              className="space-y-4 p-5"
+            >
+              {folderModalMode !== "move" && (
+                <div>
+                  <label
+                    htmlFor="folder-name-input"
+                    className="block text-[13px] font-medium text-ink"
+                  >
+                    Folder name
+                  </label>
+                  <input
+                    id="folder-name-input"
+                    type="text"
+                    value={folderNameInput}
+                    onChange={(event) => setFolderNameInput(event.target.value)}
+                    placeholder="e.g., Security Policies"
+                    autoFocus
+                    className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink placeholder-ink-muted focus:border-primary focus:outline-none"
+                  />
+                </div>
+              )}
+
+              {folderModalMode !== "rename" && (
+                <div>
+                  <label
+                    htmlFor="folder-parent-select"
+                    className="block text-[13px] font-medium text-ink"
+                  >
+                    Parent folder
+                  </label>
+                  <select
+                    id="folder-parent-select"
+                    value={folderParentInput}
+                    onChange={(event) => setFolderParentInput(event.target.value)}
+                    className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none"
+                  >
+                    <option value="">Root (Top level)</option>
+                    {folderOptions
+                      .filter((opt) => !blockedMoveParents.has(opt.id))
+                      .map((opt) => (
+                        <option key={opt.id} value={opt.id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              )}
+
+              {folderModalError && (
+                <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {folderModalError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-outline pt-4">
+                <button
+                  type="button"
+                  onClick={() => setFolderModalOpen(false)}
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={folderSubmitting}
+                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {folderSubmitting
+                    ? "Saving..."
+                    : folderModalMode === "create"
+                      ? "Create folder"
+                      : folderModalMode === "rename"
+                        ? "Rename"
+                        : "Move"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {moveDocTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="move-doc-modal-title"
+        >
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={() => setMoveDocTarget(null)}
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 w-full max-w-md rounded-lg border border-outline bg-card">
+            <div className="flex items-center justify-between border-b border-outline px-5 py-4">
+              <div className="min-w-0 pr-3">
+                <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-ink-muted">
+                  MOVE DOCUMENT
+                </p>
+                <h2
+                  id="move-doc-modal-title"
+                  className="mt-0.5 truncate text-base font-semibold tracking-[-0.015em] text-ink"
+                >
+                  {moveDocTarget.title}
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setMoveDocTarget(null)}
+                aria-label="Close move document modal"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink"
+              >
+                <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => void handleConfirmMoveSource(e)}
+              className="space-y-4 p-5"
+            >
+              <div>
+                <p className="mb-2 text-[13px] font-medium text-ink">
+                  Select destination folder
+                </p>
+
+                <div
+                  role="radiogroup"
+                  aria-label="Destination folder"
+                  className="max-h-64 overflow-y-auto rounded-md border border-outline bg-surface divide-y divide-outline"
+                >
+                  {[
+                    { id: "", label: "Root (No folder)", isRoot: true },
+                    ...folderOptions.map((opt) => ({
+                      id: opt.id,
+                      label: opt.label,
+                      isRoot: false,
+                    })),
+                  ].map((option) => {
+                    const isCurrent = (moveDocTarget.folder_id ?? "") === option.id;
+                    const isSelected = moveDocFolderId === option.id;
+
+                    return (
+                      <button
+                        key={option.id || "__root__"}
+                        type="button"
+                        role="radio"
+                        aria-checked={isSelected}
+                        onClick={() => setMoveDocFolderId(option.id)}
+                        className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-100 ${
+                          isSelected
+                            ? "bg-active-nav text-ink"
+                            : "text-ink-muted hover:bg-elevated hover:text-ink"
+                        }`}
+                      >
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <Folder
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isSelected ? "text-primary" : "text-ink-muted"
+                            }`}
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate font-medium">
+                            {option.label}
+                          </span>
+                        </span>
+
+                        <span className="flex shrink-0 items-center gap-2">
+                          {isCurrent && (
+                            <span className="rounded-sm border border-outline bg-card px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
+                              CURRENT
+                            </span>
+                          )}
+                          {isSelected && (
+                            <Check
+                              className="h-3.5 w-3.5 text-primary"
+                              strokeWidth={2}
+                              aria-hidden="true"
+                            />
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {moveDocError && (
+                <p className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300">
+                  {moveDocError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end gap-2.5 border-t border-outline pt-4">
+                <button
+                  type="button"
+                  onClick={() => setMoveDocTarget(null)}
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={
+                    moveDocSubmitting ||
+                    moveDocFolderId === (moveDocTarget.folder_id ?? "")
+                  }
+                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+                >
+                  {moveDocSubmitting ? "Moving..." : "Move"}
                 </button>
               </div>
             </form>
