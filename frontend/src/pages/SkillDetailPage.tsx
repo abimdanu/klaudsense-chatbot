@@ -2,23 +2,26 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Check,
+  Cpu,
   FileText,
   SlidersHorizontal,
   Trash2,
+  X,
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
+import { SkillLinkedAgentsTab } from "../components/skills/SkillLinkedAgentsTab";
 import {
   ConfirmUnsavedModal,
   DELETE_ICON_BTN_CLASS,
 } from "../components/ui/ConfirmUnsavedModal";
 import { api } from "../lib/api";
-import type { Skill } from "../types/kaio";
+import type { Agent, Skill } from "../types/kaio";
 import { formatDateTime, formatWordCharCount } from "../utils/format";
 
-type SkillDetailTab = "overview" | "content";
+type SkillDetailTab = "overview" | "content" | "agents";
 
-const VALID_TABS: SkillDetailTab[] = ["overview", "content"];
+const VALID_TABS: SkillDetailTab[] = ["overview", "content", "agents"];
 
 const TABS: {
   id: SkillDetailTab;
@@ -27,6 +30,7 @@ const TABS: {
 }[] = [
   { id: "overview", label: "Overview", icon: SlidersHorizontal },
   { id: "content", label: "Content", icon: FileText },
+  { id: "agents", label: "Linked agents", icon: Cpu },
 ];
 
 export function SkillDetailPage() {
@@ -41,9 +45,14 @@ export function SkillDetailPage() {
 
   const [savedSkill, setSavedSkill] = useState<Skill | null>(null);
   const [draft, setDraft] = useState<Skill | null>(null);
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [agentsLoading, setAgentsLoading] = useState(true);
+  const [agentsError, setAgentsError] = useState<string | null>(null);
+  const [togglingAgentId, setTogglingAgentId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
@@ -68,9 +77,36 @@ export function SkillDetailPage() {
     }
   }, [skillId]);
 
+  const loadAgents = useCallback(async () => {
+    setAgentsLoading(true);
+    setAgentsError(null);
+    try {
+      const list = await api.listAgents();
+      setAgents(list);
+    } catch (err) {
+      setAgentsError(
+        err instanceof Error ? err.message : "Failed to load agents."
+      );
+    } finally {
+      setAgentsLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     void loadSkill();
-  }, [loadSkill]);
+    void loadAgents();
+  }, [loadSkill, loadAgents]);
+
+  useEffect(() => {
+    if (!deleteModalOpen) return;
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape" && !deleting) {
+        setDeleteModalOpen(false);
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [deleteModalOpen, deleting]);
 
   const hasUnsavedChanges = useMemo(() => {
     if (!savedSkill || !draft) return false;
@@ -185,19 +221,62 @@ export function SkillDetailPage() {
     action?.();
   }
 
-  async function handleDelete() {
-    if (!draft || deleting) return;
-    if (!window.confirm(`Delete "${draft.name}"? This cannot be undone.`)) {
-      return;
+  function handleOpenAgent(
+    event: React.MouseEvent<HTMLAnchorElement>,
+    agentId: string
+  ) {
+    event.preventDefault();
+    guardLocalAction(() => navigate(`/agents/${agentId}?tab=skills`));
+  }
+
+  async function handleToggleAgentLink(agentId: string, enabled: boolean) {
+    if (!draft || togglingAgentId !== null) return;
+    setTogglingAgentId(agentId);
+    setAgentsError(null);
+    try {
+      const result = await api.toggleAgentSkill(agentId, draft.id, enabled);
+      let nextLinkedCount = 0;
+      setAgents((prev) => {
+        const updated = prev.map((agent) => {
+          if (agent.id !== agentId) return agent;
+          const nextIds = result.is_enabled
+            ? Array.from(new Set([...agent.enabled_skill_ids, draft.id]))
+            : agent.enabled_skill_ids.filter((id) => id !== draft.id);
+          return { ...agent, enabled_skill_ids: nextIds };
+        });
+        nextLinkedCount = updated.filter((agent) =>
+          agent.enabled_skill_ids.includes(draft.id)
+        ).length;
+        return updated;
+      });
+      setSavedSkill((prev) =>
+        prev ? { ...prev, agent_count: nextLinkedCount } : prev
+      );
+      setDraft((prev) =>
+        prev ? { ...prev, agent_count: nextLinkedCount } : prev
+      );
+    } catch (err) {
+      setAgentsError(
+        err instanceof Error ? err.message : "Failed to update agent link."
+      );
+    } finally {
+      setTogglingAgentId(null);
     }
+  }
+
+  async function handleConfirmDelete() {
+    if (!draft || deleting) return;
     setDeleting(true);
     setError(null);
     try {
       await api.deleteSkill(draft.id);
+      registerGuard(null);
+      setDeleteModalOpen(false);
       navigate("/skills");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete skill.");
       setDeleting(false);
+      setDeleteModalOpen(false);
     }
   }
 
@@ -242,28 +321,15 @@ export function SkillDetailPage() {
                 <p className="font-mono text-[11px] font-medium leading-4 tracking-[0.08em] uppercase text-ink-muted">
                   SKILL CONFIGURATION
                 </p>
-                <div className="mt-0.5 flex flex-wrap items-center gap-2.5">
-                  <h1 className="truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
-                    {draft.name || "Untitled Skill"}
-                  </h1>
-                  <span className="rounded-sm border border-outline bg-card px-2 py-0.5 font-mono text-[11px] text-ink-muted">
-                    {draft.slug}
-                  </span>
-                </div>
+                <h1 className="mt-0.5 truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
+                  {draft.name || "Untitled Skill"}
+                </h1>
+                <span className="mt-0.5 block truncate font-mono text-xs text-slate-400">
+                  {draft.slug}
+                </span>
               </div>
 
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => void handleDelete()}
-                  disabled={deleting || saving}
-                  aria-label="Delete skill"
-                  title="Delete skill"
-                  className={`inline-flex h-9 w-9 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-                >
-                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                </button>
-
+              <div className="flex shrink-0 items-center">
                 <button
                   type="button"
                   onClick={() => void handleSave()}
@@ -437,9 +503,113 @@ export function SkillDetailPage() {
                 </div>
               </section>
             )}
+
+            {activeTab === "agents" && (
+              <SkillLinkedAgentsTab
+                skillId={draft.id}
+                agents={agents}
+                loading={agentsLoading}
+                error={agentsError}
+                togglingAgentId={togglingAgentId}
+                onRetry={() => void loadAgents()}
+                onToggleAgent={handleToggleAgentLink}
+                onOpenAgent={handleOpenAgent}
+              />
+            )}
+
+            <section className="rounded-lg border border-red-500/30 bg-red-950/10 p-4">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <h2 className="text-sm font-semibold text-red-300">Danger zone</h2>
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Deleting this skill permanently removes it and unlinks it from all agents.
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(true)}
+                  disabled={deleting || saving}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-3.5 text-[13px] font-medium ${DELETE_ICON_BTN_CLASS}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  {deleting ? "Deleting..." : "Delete skill"}
+                </button>
+              </div>
+            </section>
           </>
         )}
       </div>
+
+      {deleteModalOpen && draft && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-skill-title"
+        >
+          <div
+            className="fixed inset-0 bg-black/75"
+            onClick={() => {
+              if (!deleting) setDeleteModalOpen(false);
+            }}
+            aria-hidden="true"
+          />
+
+          <div className="relative z-10 w-full max-w-md rounded-lg border border-outline bg-card">
+            <div className="flex items-center justify-between border-b border-outline px-4 py-3.5">
+              <div>
+                <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-red-400">
+                  DANGER ZONE
+                </p>
+                <h2
+                  id="delete-skill-title"
+                  className="mt-0.5 text-base font-semibold tracking-[-0.015em] text-ink"
+                >
+                  Delete skill
+                </h2>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setDeleteModalOpen(false)}
+                disabled={deleting}
+                aria-label="Cancel deletion"
+                className="flex h-8 w-8 items-center justify-center rounded-md text-ink-muted hover:bg-elevated hover:text-ink disabled:opacity-50"
+              >
+                <X className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-4 p-4">
+              <p className="text-[13px] leading-5 text-ink-muted">
+                Delete <span className="font-medium text-ink">{savedSkill?.name || draft.name}</span>?
+                Deleting this skill permanently removes it and unlinks it from all agents.
+              </p>
+
+              <div className="flex items-center justify-end gap-2 border-t border-outline pt-3.5">
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(false)}
+                  disabled={deleting}
+                  className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink hover:border-[#2E3648] disabled:opacity-60"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleConfirmDelete()}
+                  disabled={deleting}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium ${DELETE_ICON_BTN_CLASS}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  {deleting ? "Deleting..." : "Delete skill"}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ConfirmUnsavedModal
         open={unsavedModalOpen}
