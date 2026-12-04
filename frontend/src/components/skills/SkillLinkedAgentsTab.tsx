@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, Cpu, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Agent } from "../../types/kaio";
+import { RichSelect } from "../RichSelect";
 
 interface SkillLinkedAgentsTabProps {
   skillId: string;
@@ -56,29 +57,26 @@ export function SkillLinkedAgentsTab({
         </div>
 
         {!loading && !error && unlinkedAgents.length > 0 && (
-          <div className="flex items-center gap-2">
-            <label htmlFor="link-agent-select" className="sr-only">
-              Select agent to link
-            </label>
-            <select
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <RichSelect
               id="link-agent-select"
+              ariaLabel="Select agent to link"
               value={effectiveSelectedId}
-              onChange={(event) => setSelectedAgentId(event.target.value)}
+              onChange={(next) => setSelectedAgentId(next)}
+              options={unlinkedAgents.map((agent) => ({
+                value: agent.id,
+                label: agent.name,
+                sublabel: `${agent.default_model_id} · ${agent.temperature_preset}`,
+              }))}
+              placeholder="Select agent..."
               disabled={togglingAgentId !== null}
-              className="h-9 min-w-[190px] rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none disabled:opacity-60"
-            >
-              <option value="">Select agent...</option>
-              {unlinkedAgents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                </option>
-              ))}
-            </select>
+              className="w-full sm:w-64"
+            />
             <button
               type="button"
               onClick={() => void handleLinkSelected()}
               disabled={!effectiveSelectedId || togglingAgentId !== null}
-              className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               {togglingAgentId && togglingAgentId === effectiveSelectedId

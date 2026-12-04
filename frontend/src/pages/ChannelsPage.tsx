@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Globe, MessageCircle, Share2 } from "lucide-react";
+import { RichSelect } from "../components/RichSelect";
 import { api } from "../lib/api";
 import type { Agent } from "../types/kaio";
 
@@ -130,23 +131,22 @@ export function ChannelsPage() {
                     </span>
                   )}
                 </div>
-                <select
+                <RichSelect
                   id="channel-assigned-agent"
+                  ariaLabel="Assigned Agent"
                   value={assignedAgentId}
                   disabled={savingAgent || agents.length === 0}
-                  onChange={(event) => void handleAgentChange(event.target.value)}
-                  className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none disabled:opacity-60"
-                >
-                  {agents.length === 0 ? (
-                    <option value="">No agents available</option>
-                  ) : (
-                    agents.map((agent) => (
-                      <option key={agent.id} value={agent.id}>
-                        {agent.name}
-                      </option>
-                    ))
-                  )}
-                </select>
+                  onChange={(next) => void handleAgentChange(next)}
+                  options={agents.map((agent) => ({
+                    value: agent.id,
+                    label: agent.name,
+                    sublabel: `${agent.default_model_id} · ${agent.temperature_preset}`,
+                  }))}
+                  placeholder={
+                    agents.length === 0 ? "No agents available" : "Select agent..."
+                  }
+                  className="mt-1.5"
+                />
               </div>
 
               <div>

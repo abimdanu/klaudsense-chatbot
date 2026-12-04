@@ -10,7 +10,9 @@ export interface FolderTreeNode {
 
 export interface FolderOption {
   id: string;
+  name: string;
   label: string;
+  depth: number;
 }
 
 export interface EffectiveSourceState {
@@ -91,7 +93,12 @@ export function getFolderOptions(folders: KnowledgeFolder[]): FolderOption[] {
 
   function walk(node: FolderTreeNode, prefix: string[]) {
     const path = [...prefix, node.folder.name];
-    options.push({ id: node.folder.id, label: path.join(" / ") });
+    options.push({
+      id: node.folder.id,
+      name: node.folder.name,
+      label: path.join(" / "),
+      depth: node.depth,
+    });
     for (const child of node.children) {
       walk(child, path);
     }

@@ -16,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { RichSelect } from "../components/RichSelect";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api } from "../lib/api";
@@ -866,19 +867,25 @@ export function KnowledgePage() {
                 >
                   Folder
                 </label>
-                <select
+                <RichSelect
                   id="knowledge-folder-select"
+                  ariaLabel="Destination folder"
                   value={targetFolderId}
-                  onChange={(event) => setTargetFolderId(event.target.value)}
-                  className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none"
-                >
-                  <option value="">Root (No folder)</option>
-                  {folderOptions.map((opt) => (
-                    <option key={opt.id} value={opt.id}>
-                      {opt.label}
-                    </option>
-                  ))}
-                </select>
+                  onChange={(next) => setTargetFolderId(next)}
+                  options={[
+                    {
+                      value: "",
+                      label: "Root (No folder)",
+                      sublabel: "Top level",
+                    },
+                    ...folderOptions.map((opt) => ({
+                      value: opt.id,
+                      label: opt.name,
+                      sublabel: `${opt.label} · ${opt.id}`,
+                    })),
+                  ]}
+                  className="mt-1.5"
+                />
               </div>
 
               {mode === "text" ? (
@@ -1036,21 +1043,27 @@ export function KnowledgePage() {
                   >
                     Parent folder
                   </label>
-                  <select
+                  <RichSelect
                     id="folder-parent-select"
+                    ariaLabel="Parent folder"
                     value={folderParentInput}
-                    onChange={(event) => setFolderParentInput(event.target.value)}
-                    className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink focus:border-primary focus:outline-none"
-                  >
-                    <option value="">Root (Top level)</option>
-                    {folderOptions
-                      .filter((opt) => !blockedMoveParents.has(opt.id))
-                      .map((opt) => (
-                        <option key={opt.id} value={opt.id}>
-                          {opt.label}
-                        </option>
-                      ))}
-                  </select>
+                    onChange={(next) => setFolderParentInput(next)}
+                    options={[
+                      {
+                        value: "",
+                        label: "Root (No folder)",
+                        sublabel: "Top level",
+                      },
+                      ...folderOptions
+                        .filter((opt) => !blockedMoveParents.has(opt.id))
+                        .map((opt) => ({
+                          value: opt.id,
+                          label: opt.name,
+                          sublabel: `${opt.label} · ${opt.id}`,
+                        })),
+                    ]}
+                    className="mt-1.5"
+                  />
                 </div>
               )}
 

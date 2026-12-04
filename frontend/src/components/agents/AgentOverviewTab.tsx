@@ -1,5 +1,6 @@
 import type { Agent, ModelConfig, TemperaturePreset } from "../../types/kaio";
 import { resolvePresetTemperature } from "../../utils/format";
+import { RichSelect, type RichSelectOption } from "../RichSelect";
 import { SegmentedControl, type SegmentedOption } from "../ui/SegmentedControl";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
@@ -23,6 +24,20 @@ export function AgentOverviewTab({
   onChange,
 }: AgentOverviewTabProps) {
   const activeModels = models.filter((model) => model.is_active);
+  const modelOptions: RichSelectOption[] = activeModels.map((model) => ({
+    value: model.id,
+    label: model.display_name,
+    sublabel: `${model.id} · ${model.status}`,
+    group: model.provider.toUpperCase(),
+  }));
+  const fallbackOptions: RichSelectOption[] = [
+    {
+      value: "",
+      label: "None",
+      sublabel: "No automatic fallback",
+    },
+    ...modelOptions,
+  ];
 
   function handleTemperaturePresetChange(preset: TemperaturePreset) {
     if (preset === "custom") {
@@ -116,35 +131,24 @@ export function AgentOverviewTab({
             >
               Default Model
             </label>
-            <select
+            <RichSelect
               id="overview-default-model"
+              ariaLabel="Default Model"
               value={
                 activeModels.some((m) => m.id === agent.default_model_id)
                   ? agent.default_model_id
                   : ""
               }
-              onChange={(event) =>
-                onChange({ default_model_id: event.target.value })
+              onChange={(next) => onChange({ default_model_id: next })}
+              options={modelOptions}
+              placeholder={
+                activeModels.length === 0
+                  ? "No active models enabled"
+                  : "Select an active model..."
               }
-              className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink transition-colors duration-100 focus:border-primary focus:outline-none"
-            >
-              {activeModels.length === 0 ? (
-                <option value="" disabled>
-                  No active models enabled
-                </option>
-              ) : (
-                !activeModels.some((m) => m.id === agent.default_model_id) && (
-                  <option value="" disabled>
-                    Select an active model...
-                  </option>
-                )
-              )}
-              {activeModels.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.display_name}
-                </option>
-              ))}
-            </select>
+              disabled={activeModels.length === 0}
+              className="mt-1.5"
+            />
           </div>
 
           <div>
@@ -154,29 +158,24 @@ export function AgentOverviewTab({
             >
               Fallback Model
             </label>
-            <select
+            <RichSelect
               id="overview-fallback-model"
+              ariaLabel="Fallback Model"
               value={
                 agent.fallback_model_id &&
                 activeModels.some((m) => m.id === agent.fallback_model_id)
                   ? agent.fallback_model_id
                   : ""
               }
-              onChange={(event) =>
+              onChange={(next) =>
                 onChange({
-                  fallback_model_id:
-                    event.target.value === "" ? null : event.target.value,
+                  fallback_model_id: next === "" ? null : next,
                 })
               }
-              className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink transition-colors duration-100 focus:border-primary focus:outline-none"
-            >
-              <option value="">None (disabled)</option>
-              {activeModels.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.display_name}
-                </option>
-              ))}
-            </select>
+              options={fallbackOptions}
+              placeholder="None"
+              className="mt-1.5"
+            />
           </div>
         </div>
 
