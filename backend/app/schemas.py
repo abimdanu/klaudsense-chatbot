@@ -1,0 +1,180 @@
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+TemperaturePreset = Literal["default", "precise", "balance", "creative", "custom"]
+PersonalityPreset = Literal["sales", "professional", "marketing", "custom"]
+ModelProvider = Literal["bedrock", "google", "openai"]
+
+
+class ModelConfigOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    provider: ModelProvider
+    display_name: str
+    is_active: bool
+    status: Literal["connected", "unconfigured"]
+
+
+class KnowledgeSourceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    title: str
+    source_type: Literal["text", "pdf"]
+    content_preview: str
+    chunk_count: int
+    status: Literal["ready", "indexing", "processing", "error", "failed"]
+    created_at: datetime
+
+
+class KnowledgeCreateJson(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    content: str = Field(min_length=1)
+    source_type: Literal["text", "pdf"] = "text"
+
+
+class SkillOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    description: str
+    instructions: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class SkillCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    description: str = ""
+    instructions: str = Field(min_length=1)
+
+
+class SkillUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = None
+    instructions: str | None = Field(default=None, min_length=1)
+
+
+class AgentBehaviorFlags(BaseModel):
+    allow_resolve_conversations: bool = False
+    strict_rag_grounding: bool = True
+    allow_silent_replies: bool = False
+
+
+class AgentOut(BaseModel):
+    id: str
+    name: str
+    description: str
+    default_model_id: str
+    fallback_model_id: str | None
+    temperature_preset: TemperaturePreset
+    temperature_value: float | None
+    personality_preset: PersonalityPreset
+    system_prompt: str
+    behaviors: AgentBehaviorFlags
+    enabled_knowledge_ids: list[str]
+    enabled_skill_ids: list[str]
+    created_at: datetime
+    updated_at: datetime
+
+
+class AgentCreate(BaseModel):
+    name: str | None = None
+    description: str | None = None
+    default_model_id: str | None = None
+    fallback_model_id: str | None = None
+    temperature_preset: TemperaturePreset = "balance"
+    temperature_value: float | None = 0.5
+    personality_preset: PersonalityPreset = "professional"
+    system_prompt: str | None = None
+    behaviors: AgentBehaviorFlags = Field(default_factory=AgentBehaviorFlags)
+    enabled_knowledge_ids: list[str] = Field(default_factory=list)
+    enabled_skill_ids: list[str] = Field(default_factory=list)
+
+
+class AgentUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    description: str | None = None
+    default_model_id: str | None = None
+    fallback_model_id: str | None = None
+    temperature_preset: TemperaturePreset | None = None
+    temperature_value: float | None = None
+    personality_preset: PersonalityPreset | None = None
+    system_prompt: str | None = None
+    behaviors: AgentBehaviorFlags | None = None
+
+
+class AgentLinkToggleIn(BaseModel):
+    is_enabled: bool | None = None
+    enabled: bool | None = None
+
+
+class AgentKnowledgeToggleOut(BaseModel):
+    agent_id: str
+    source_id: str
+    is_enabled: bool
+
+
+class AgentSkillToggleOut(BaseModel):
+    agent_id: str
+    skill_id: str
+    is_enabled: bool
+
+
+class SourceCitation(BaseModel):
+    source_id: str
+    source_title: str
+    chunk_index: int
+    score: float
+    snippet: str
+
+
+class MessageOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    conversation_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    sources_used: list[SourceCitation | str] | None = None
+    model_used: str | None = None
+    latency_ms: int | None = None
+    created_at: datetime
+
+
+class ConversationOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    session_id: str
+    agent_id: str
+    agent_name: str
+    channel: Literal["web_widget", "sandbox"]
+    last_message_preview: str
+    updated_at: datetime
+    created_at: datetime
+
+
+class ChatRequest(BaseModel):
+    agent_id: str
+    session_id: str
+    message: str = Field(min_length=1)
+    is_sandbox: bool = False
+
+
+class ChatResponse(BaseModel):
+    session_id: str
+    reply: str
+    sources_used: list[SourceCitation]
+    model_used: str
+    latency_ms: int
+
+
+class HealthOut(BaseModel):
+    status: Literal["ok"]
+    database: Literal["connected"]
+    pgvector: Literal["enabled"]

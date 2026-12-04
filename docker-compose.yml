@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: kaio-postgres
+    restart: unless-stopped
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: kaio
+      POSTGRES_PASSWORD: kaio
+      POSTGRES_DB: kaio
+    volumes:
+      - kaio_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kaio -d kaio"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  kaio_pgdata:
