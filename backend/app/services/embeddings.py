@@ -82,6 +82,16 @@ def _embed_bedrock_sync(texts: list[str], dim: int) -> list[list[float]]:
     return vectors
 
 
+def active_embedding_model_name() -> str:
+    if _has_real_key(settings.openai_api_key):
+        return "openai/text-embedding-3-small"
+    if _has_real_key(settings.gemini_api_key):
+        return "google/gemini-embedding-001"
+    if _has_real_key(settings.aws_access_key_id) and _has_real_key(settings.aws_secret_access_key):
+        return "bedrock/amazon.titan-embed-text-v2:0"
+    return "local/sha256-fallback"
+
+
 async def embed_texts(texts: list[str]) -> list[list[float]]:
     global _FALLBACK_WARNED
     if not texts:

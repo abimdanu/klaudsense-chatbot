@@ -1,22 +1,28 @@
 from datetime import datetime, timezone
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
-from sqlalchemy import or_, select
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
+from sqlalchemy import delete, or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
 from app.models import (
+    AgentKnowledgeFolderORM,
     AgentKnowledgeORM,
     AgentORM,
     AgentSkillORM,
+    KnowledgeFolderORM,
     KnowledgeSourceORM,
     ModelConfigORM,
     SkillORM,
 )
+from app.services.folder_service import get_subtree_folder_ids
 from app.schemas import (
     AgentBehaviorFlags,
     AgentCreate,
+    AgentKnowledgeFolderToggleOut,
     AgentKnowledgeToggleOut,
     AgentLinkToggleIn,
     AgentOut,
@@ -27,7 +33,26 @@ from app.schemas import (
 router = APIRouter(prefix="/agents", tags=["agents"])
 
 
+def _normalize_temperature(preset: str, value: float | None) -> float | None:
+    if preset == "custom":
+        raw = 0.5 if value is None else float(value)
+        return max(0.0, min(2.0, raw))
+    return None
+
+
+async def _get_active_agent(agent_id: str, db: AsyncSession) -> AgentORM | None:
+    result = await db.execute(
+        select(AgentORM).where(
+            AgentORM.id == agent_id,
+            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.archived_at.is_(None),
+        )
+    )
+    return result.scalar_one_or_none()
+
+
 def serialize_agent(agent: AgentORM) -> AgentOut:
+    ordered_skills = sorted(agent.skill_links, key=lambda link: link.position)
     return AgentOut(
         id=agent.id,
         name=agent.name,
@@ -39,8 +64,10 @@ def serialize_agent(agent: AgentORM) -> AgentOut:
         personality_preset=agent.personality_preset,  # type: ignore[arg-type]
         system_prompt=agent.system_prompt,
         behaviors=AgentBehaviorFlags.model_validate(agent.behaviors),
-        enabled_knowledge_ids=[link.source_id for link in agent.knowledge_links],
-        enabled_skill_ids=[link.skill_id for link in agent.skill_links],
+        enabled_knowledge_ids=[link.source_id for link in agent.knowledge_links if link.is_enabled],
+        enabled_skill_ids=[link.skill_id for link in ordered_skills],
+        knowledge_folder_rules={link.folder_id: link.is_enabled for link in agent.folder_links},
+        knowledge_overrides={link.source_id: link.is_enabled for link in agent.knowledge_links},
         created_at=agent.created_at,
         updated_at=agent.updated_at,
     )
@@ -51,7 +78,14 @@ async def list_agents(
     q: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> list[AgentOut]:
-    stmt = select(AgentORM).order_by(AgentORM.updated_at.desc())
+    stmt = (
+        select(AgentORM)
+        .where(
+            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.archived_at.is_(None),
+        )
+        .order_by(AgentORM.updated_at.desc())
+    )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -78,16 +112,26 @@ async def create_agent(
             model_result.scalar() or "bedrock/anthropic.claude-haiku-4-5"
         )
 
+    if payload.fallback_model_id and payload.fallback_model_id == default_model_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fallback model must differ from default model",
+        )
+
     now = datetime.now(timezone.utc)
+    normalized_temp = _normalize_temperature(
+        payload.temperature_preset, payload.temperature_value
+    )
     agent = AgentORM(
         id=f"ag_{uuid4().hex[:10]}",
+        workspace_id=settings.default_workspace_id,
         name=(payload.name or "").strip() or "Untitled Agent",
         description=(payload.description or "").strip()
         or "Draft agent configuration. Set purpose, model routing, and knowledge grounding.",
         default_model_id=default_model_id,
         fallback_model_id=payload.fallback_model_id,
         temperature_preset=payload.temperature_preset,
-        temperature_value=payload.temperature_value,
+        temperature_value=normalized_temp,
         personality_preset=payload.personality_preset,
         system_prompt=payload.system_prompt
         or "You are a helpful technical assistant configured in Kaio. Answer clearly using verified workspace knowledge.",
@@ -96,14 +140,20 @@ async def create_agent(
         updated_at=now,
     )
     db.add(agent)
-    await db.flush()
+    try:
+        await db.flush()
+        for source_id in payload.enabled_knowledge_ids:
+            db.add(AgentKnowledgeORM(agent_id=agent.id, source_id=source_id, is_enabled=True))
+        for idx, skill_id in enumerate(payload.enabled_skill_ids):
+            db.add(AgentSkillORM(agent_id=agent.id, skill_id=skill_id, position=idx))
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Agent name already exists or referenced model/link is invalid",
+        ) from exc
 
-    for source_id in payload.enabled_knowledge_ids:
-        db.add(AgentKnowledgeORM(agent_id=agent.id, source_id=source_id))
-    for skill_id in payload.enabled_skill_ids:
-        db.add(AgentSkillORM(agent_id=agent.id, skill_id=skill_id))
-
-    await db.commit()
     await db.refresh(agent)
     return serialize_agent(agent)
 
@@ -113,7 +163,7 @@ async def get_agent(
     agent_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    agent = await db.get(AgentORM, agent_id)
+    agent = await _get_active_agent(agent_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -128,7 +178,7 @@ async def update_agent(
     payload: AgentUpdate,
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    agent = await db.get(AgentORM, agent_id)
+    agent = await _get_active_agent(agent_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -144,10 +194,48 @@ async def update_agent(
         else:
             setattr(agent, field, value)
 
+    if agent.fallback_model_id and agent.fallback_model_id == agent.default_model_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Fallback model must differ from default model",
+        )
+
+    agent.temperature_value = _normalize_temperature(
+        agent.temperature_preset, agent.temperature_value
+    )
     agent.updated_at = datetime.now(timezone.utc)
-    await db.commit()
+
+    try:
+        await db.commit()
+    except IntegrityError as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Agent name already exists or referenced model is invalid",
+        ) from exc
+
     await db.refresh(agent)
     return serialize_agent(agent)
+
+
+@router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent(agent_id: str, db: AsyncSession = Depends(get_db)) -> Response:
+    agent = await _get_active_agent(agent_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+    try:
+        await db.delete(agent)
+        await db.commit()
+    except IntegrityError:
+        await db.rollback()
+        archived = await _get_active_agent(agent_id, db)
+        if archived is not None:
+            archived.archived_at = datetime.now(timezone.utc)
+            await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.patch("/{agent_id}/knowledge/{source_id}", response_model=AgentKnowledgeToggleOut)
@@ -157,29 +245,31 @@ async def toggle_agent_knowledge(
     payload: AgentLinkToggleIn | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> AgentKnowledgeToggleOut:
-    agent = await db.get(AgentORM, agent_id)
+    agent = await _get_active_agent(agent_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     source = await db.get(KnowledgeSourceORM, source_id)
-    if source is None:
+    if source is None or source.workspace_id != settings.default_workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
         )
 
     existing = await db.get(AgentKnowledgeORM, (agent_id, source_id))
-    requested = None
-    if payload is not None:
-        requested = payload.is_enabled if payload.is_enabled is not None else payload.enabled
-    target_enabled = requested if requested is not None else (existing is None)
+    requested = payload.is_enabled if payload is not None else None
+    target_enabled = (
+        requested
+        if requested is not None
+        else not (existing.is_enabled if existing is not None else False)
+    )
 
-    if target_enabled and existing is None:
-        db.add(AgentKnowledgeORM(agent_id=agent_id, source_id=source_id))
-    elif not target_enabled and existing is not None:
-        await db.delete(existing)
+    if existing is None:
+        db.add(AgentKnowledgeORM(agent_id=agent_id, source_id=source_id, is_enabled=target_enabled))
+    else:
+        existing.is_enabled = target_enabled
 
     agent.updated_at = datetime.now(timezone.utc)
     await db.commit()
@@ -190,6 +280,106 @@ async def toggle_agent_knowledge(
     )
 
 
+@router.delete("/{agent_id}/knowledge/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_agent_knowledge_override(
+    agent_id: str,
+    source_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    agent = await _get_active_agent(agent_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+    source = await db.get(KnowledgeSourceORM, source_id)
+    if source is None or source.workspace_id != settings.default_workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Knowledge source '{source_id}' not found",
+        )
+
+    existing = await db.get(AgentKnowledgeORM, (agent_id, source_id))
+    if existing is not None:
+        await db.delete(existing)
+        agent.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.patch("/{agent_id}/folders/{folder_id}", response_model=AgentKnowledgeFolderToggleOut)
+async def toggle_agent_folder(
+    agent_id: str,
+    folder_id: str,
+    payload: AgentLinkToggleIn | None = Body(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> AgentKnowledgeFolderToggleOut:
+    agent = await _get_active_agent(agent_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+    folder = await db.get(KnowledgeFolderORM, folder_id)
+    if folder is None or folder.workspace_id != settings.default_workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Folder '{folder_id}' not found",
+        )
+
+    existing = await db.get(AgentKnowledgeFolderORM, (agent_id, folder_id))
+    requested = payload.is_enabled if payload is not None else None
+
+    if requested is None:
+        if existing is not None:
+            await db.delete(existing)
+            agent.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+        return AgentKnowledgeFolderToggleOut(
+            agent_id=agent_id,
+            folder_id=folder_id,
+            is_enabled=None,
+        )
+
+    subtree_ids = await get_subtree_folder_ids(
+        db=db,
+        workspace_id=settings.default_workspace_id,
+        root_folder_id=folder_id,
+    )
+    descendant_folder_ids = [fid for fid in subtree_ids if fid != folder_id]
+    if descendant_folder_ids:
+        await db.execute(
+            delete(AgentKnowledgeFolderORM).where(
+                AgentKnowledgeFolderORM.agent_id == agent_id,
+                AgentKnowledgeFolderORM.folder_id.in_(descendant_folder_ids),
+            )
+        )
+
+    subtree_source_ids = select(KnowledgeSourceORM.id).where(
+        KnowledgeSourceORM.workspace_id == settings.default_workspace_id,
+        KnowledgeSourceORM.folder_id.in_(subtree_ids),
+    )
+    await db.execute(
+        delete(AgentKnowledgeORM).where(
+            AgentKnowledgeORM.agent_id == agent_id,
+            AgentKnowledgeORM.source_id.in_(subtree_source_ids),
+        )
+    )
+
+    if existing is None:
+        db.add(AgentKnowledgeFolderORM(agent_id=agent_id, folder_id=folder_id, is_enabled=requested))
+    else:
+        existing.is_enabled = requested
+
+    agent.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    return AgentKnowledgeFolderToggleOut(
+        agent_id=agent_id,
+        folder_id=folder_id,
+        is_enabled=requested,
+    )
+
+
 @router.patch("/{agent_id}/skills/{skill_id}", response_model=AgentSkillToggleOut)
 async def toggle_agent_skill(
     agent_id: str,
@@ -197,27 +387,25 @@ async def toggle_agent_skill(
     payload: AgentLinkToggleIn | None = Body(default=None),
     db: AsyncSession = Depends(get_db),
 ) -> AgentSkillToggleOut:
-    agent = await db.get(AgentORM, agent_id)
+    agent = await _get_active_agent(agent_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     skill = await db.get(SkillORM, skill_id)
-    if skill is None:
+    if skill is None or skill.workspace_id != settings.default_workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Skill '{skill_id}' not found",
         )
 
     existing = await db.get(AgentSkillORM, (agent_id, skill_id))
-    requested = None
-    if payload is not None:
-        requested = payload.is_enabled if payload.is_enabled is not None else payload.enabled
+    requested = payload.is_enabled if payload is not None else None
     target_enabled = requested if requested is not None else (existing is None)
 
     if target_enabled and existing is None:
-        db.add(AgentSkillORM(agent_id=agent_id, skill_id=skill_id))
+        db.add(AgentSkillORM(agent_id=agent_id, skill_id=skill_id, position=len(agent.skill_links)))
     elif not target_enabled and existing is not None:
         await db.delete(existing)
 

@@ -4,6 +4,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models import (
     AgentKnowledgeORM,
     AgentORM,
@@ -14,6 +15,7 @@ from app.models import (
     MessageORM,
     ModelConfigORM,
     SkillORM,
+    WorkspaceORM,
 )
 from app.services.chunker import chunk_text
 from app.services.embeddings import embed_texts
@@ -88,6 +90,17 @@ async def _backfill_seeded_chunks(db: AsyncSession) -> None:
 
 
 async def seed_database(db: AsyncSession) -> None:
+    ws_id = settings.default_workspace_id
+    if await db.get(WorkspaceORM, ws_id) is None:
+        db.add(
+            WorkspaceORM(
+                id=ws_id,
+                name="Default Workspace",
+                slug="default",
+            )
+        )
+        await db.flush()
+
     count_result = await db.execute(select(func.count()).select_from(ModelConfigORM))
     if (count_result.scalar() or 0) == 0:
         models = [
@@ -124,36 +137,44 @@ async def seed_database(db: AsyncSession) -> None:
         knowledge_sources = [
             KnowledgeSourceORM(
                 id="ks_klaudsense_overview",
+                workspace_id=ws_id,
                 title="Klaudsense Company & Service Catalog",
                 source_type="pdf",
                 content_preview=SEED_KNOWLEDGE_CORPUS["ks_klaudsense_overview"][:240],
                 chunk_count=1,
                 status="ready",
                 created_at=dt("2026-11-28T09:15:00Z"),
+                updated_at=dt("2026-11-28T09:15:00Z"),
             ),
             KnowledgeSourceORM(
                 id="ks_deployment_sla",
+                workspace_id=ws_id,
                 title="Enterprise Deployment & SLA Guide",
                 source_type="pdf",
                 content_preview=SEED_KNOWLEDGE_CORPUS["ks_deployment_sla"][:240],
                 chunk_count=1,
                 status="ready",
                 created_at=dt("2026-11-30T14:20:00Z"),
+                updated_at=dt("2026-11-30T14:20:00Z"),
             ),
             KnowledgeSourceORM(
                 id="ks_pricing_faq",
+                workspace_id=ws_id,
                 title="Commercial Licensing & Pilot Terms",
                 source_type="text",
                 content_preview=SEED_KNOWLEDGE_CORPUS["ks_pricing_faq"][:240],
                 chunk_count=1,
                 status="ready",
                 created_at=dt("2026-12-01T11:05:00Z"),
+                updated_at=dt("2026-12-01T11:05:00Z"),
             ),
         ]
 
         skills = [
             SkillORM(
                 id="sk_enterprise_discovery",
+                workspace_id=ws_id,
+                slug="enterprise-discovery",
                 name="Enterprise Discovery",
                 description=(
                     "Qualifies B2B prospects by capturing team size, cloud stack, and deployment "
@@ -168,6 +189,8 @@ async def seed_database(db: AsyncSession) -> None:
             ),
             SkillORM(
                 id="sk_objection_handling",
+                workspace_id=ws_id,
+                slug="objection-handling",
                 name="Objection Handling",
                 description=(
                     "Addresses security, data residency, and multi-model vendor lock-in questions "
@@ -182,6 +205,8 @@ async def seed_database(db: AsyncSession) -> None:
             ),
             SkillORM(
                 id="sk_meeting_booking",
+                workspace_id=ws_id,
+                slug="meeting-booking",
                 name="Meeting Booking",
                 description=(
                     "Guides qualified visitors to schedule a technical scoping session with the "
@@ -199,6 +224,7 @@ async def seed_database(db: AsyncSession) -> None:
         agents = [
             AgentORM(
                 id="ag_klaudsense_sales",
+                workspace_id=ws_id,
                 name="Klaudsense Sales Advisor",
                 description=(
                     "Primary website advisor handling B2B service inquiries, pilot scoping, "
@@ -207,7 +233,7 @@ async def seed_database(db: AsyncSession) -> None:
                 default_model_id="bedrock/anthropic.claude-haiku-4-5",
                 fallback_model_id="google/gemini-2.5-flash",
                 temperature_preset="balance",
-                temperature_value=0.5,
+                temperature_value=None,
                 personality_preset="sales",
                 system_prompt=(
                     "You are the Klaudsense Sales Advisor on the official PT. Klaudsense Era Solusi "
@@ -224,6 +250,7 @@ async def seed_database(db: AsyncSession) -> None:
             ),
             AgentORM(
                 id="ag_solutions_desk",
+                workspace_id=ws_id,
                 name="Technical Solutions Desk",
                 description=(
                     "Architecture-focused assistant for cloud integration questions, AWS Bedrock "
@@ -232,7 +259,7 @@ async def seed_database(db: AsyncSession) -> None:
                 default_model_id="google/gemini-2.5-flash",
                 fallback_model_id="bedrock/anthropic.claude-haiku-4-5",
                 temperature_preset="precise",
-                temperature_value=0.1,
+                temperature_value=None,
                 personality_preset="professional",
                 system_prompt=(
                     "You are the Technical Solutions Desk for Klaudsense. Provide direct, "
@@ -250,42 +277,48 @@ async def seed_database(db: AsyncSession) -> None:
         ]
 
         agent_knowledge_links = [
-            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_klaudsense_overview"),
-            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_deployment_sla"),
-            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_pricing_faq"),
-            AgentKnowledgeORM(agent_id="ag_solutions_desk", source_id="ks_klaudsense_overview"),
-            AgentKnowledgeORM(agent_id="ag_solutions_desk", source_id="ks_deployment_sla"),
+            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_klaudsense_overview", is_enabled=True),
+            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_deployment_sla", is_enabled=True),
+            AgentKnowledgeORM(agent_id="ag_klaudsense_sales", source_id="ks_pricing_faq", is_enabled=True),
+            AgentKnowledgeORM(agent_id="ag_solutions_desk", source_id="ks_klaudsense_overview", is_enabled=True),
+            AgentKnowledgeORM(agent_id="ag_solutions_desk", source_id="ks_deployment_sla", is_enabled=True),
         ]
 
         agent_skill_links = [
-            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_enterprise_discovery"),
-            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_objection_handling"),
-            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_meeting_booking"),
-            AgentSkillORM(agent_id="ag_solutions_desk", skill_id="sk_objection_handling"),
+            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_enterprise_discovery", position=0),
+            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_objection_handling", position=1),
+            AgentSkillORM(agent_id="ag_klaudsense_sales", skill_id="sk_meeting_booking", position=2),
+            AgentSkillORM(agent_id="ag_solutions_desk", skill_id="sk_objection_handling", position=0),
         ]
 
         conversations = [
             ConversationORM(
                 id="conv_web_01",
+                workspace_id=ws_id,
                 session_id="sess_9f21c8a4",
                 agent_id="ag_klaudsense_sales",
                 agent_name="Klaudsense Sales Advisor",
                 channel="web_widget",
+                status="open",
                 last_message_preview=(
                     "Standard VPC onboarding takes 2 to 4 weeks with dedicated AWS Bedrock endpoints."
                 ),
+                last_message_at=dt("2026-12-02T16:12:00Z"),
                 created_at=dt("2026-12-02T16:10:00Z"),
                 updated_at=dt("2026-12-02T16:12:00Z"),
             ),
             ConversationORM(
                 id="conv_web_02",
+                workspace_id=ws_id,
                 session_id="sess_4b80d1e2",
                 agent_id="ag_solutions_desk",
                 agent_name="Technical Solutions Desk",
                 channel="web_widget",
+                status="open",
                 last_message_preview=(
                     "Yes. Primary calls route through Bedrock with automatic fallback to Gemini 2.5 Flash."
                 ),
+                last_message_at=dt("2026-12-02T15:04:00Z"),
                 created_at=dt("2026-12-02T15:02:00Z"),
                 updated_at=dt("2026-12-02T15:04:00Z"),
             ),
@@ -297,6 +330,7 @@ async def seed_database(db: AsyncSession) -> None:
                 conversation_id="conv_web_01",
                 role="user",
                 content="How long does it take to deploy Kaio inside our AWS VPC?",
+                sources_used=[],
                 created_at=dt("2026-12-02T16:10:00Z"),
             ),
             MessageORM(
@@ -317,6 +351,7 @@ async def seed_database(db: AsyncSession) -> None:
                 conversation_id="conv_web_02",
                 role="user",
                 content="Can we route fallback inference to Gemini if our primary Bedrock region throttles?",
+                sources_used=[],
                 created_at=dt("2026-12-02T15:02:00Z"),
             ),
             MessageORM(

@@ -1,9 +1,11 @@
-from sqlalchemy import select
+from sqlalchemy import any_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models import AgentKnowledgeORM, KnowledgeChunkORM, KnowledgeSourceORM
+from app.config import settings
+from app.models import KnowledgeChunkORM, KnowledgeSourceORM
 from app.schemas import SourceCitation
 from app.services.embeddings import embed_texts
+from app.services.folder_service import get_agent_effective_source_ids
 
 
 async def retrieve_agent_context(
@@ -12,9 +14,19 @@ async def retrieve_agent_context(
     query: str,
     top_k: int = 4,
     min_score: float = 0.25,
+    workspace_id: str | None = None,
 ) -> list[SourceCitation]:
     cleaned_query = query.strip()
     if not cleaned_query:
+        return []
+
+    target_workspace_id = workspace_id or settings.default_workspace_id
+    allowed_source_ids = await get_agent_effective_source_ids(
+        db=db,
+        workspace_id=target_workspace_id,
+        agent_id=agent_id,
+    )
+    if not allowed_source_ids:
         return []
 
     vectors = await embed_texts([cleaned_query])
@@ -35,12 +47,8 @@ async def retrieve_agent_context(
             KnowledgeSourceORM,
             KnowledgeChunkORM.source_id == KnowledgeSourceORM.id,
         )
-        .join(
-            AgentKnowledgeORM,
-            AgentKnowledgeORM.source_id == KnowledgeSourceORM.id,
-        )
         .where(
-            AgentKnowledgeORM.agent_id == agent_id,
+            KnowledgeChunkORM.source_id == any_(allowed_source_ids),
             KnowledgeSourceORM.status == "ready",
             KnowledgeChunkORM.embedding.is_not(None),
             distance_expr <= (1.0 - min_score),

@@ -1,7 +1,8 @@
 from datetime import datetime
+import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 TemperaturePreset = Literal["default", "precise", "balance", "creative", "custom"]
 PersonalityPreset = Literal["sales", "professional", "marketing", "custom"]
@@ -18,10 +19,53 @@ class ModelConfigOut(BaseModel):
     status: Literal["connected", "unconfigured"]
 
 
+class ModelToggleIn(BaseModel):
+    is_active: bool | None = None
+
+
+class KnowledgeFolderOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    workspace_id: str
+    parent_id: str | None = None
+    name: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class KnowledgeFolderCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    parent_id: str | None = None
+
+
+class KnowledgeFolderUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    parent_id: str | None = None
+
+
+class KnowledgeSourceMoveIn(BaseModel):
+    folder_id: str | None = None
+
+
+def normalize_slug(value: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", value.strip().lower()).strip("-")[:128]
+
+
+class KnowledgeChunkOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    chunk_index: int
+    content: str
+    token_count: int | None = None
+
+
 class KnowledgeSourceOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    folder_id: str | None = None
     title: str
     source_type: Literal["text", "pdf"]
     content_preview: str
@@ -30,16 +74,26 @@ class KnowledgeSourceOut(BaseModel):
     created_at: datetime
 
 
+class KnowledgeSourceDetailOut(KnowledgeSourceOut):
+    content_hash: str | None = None
+    embedding_model: str | None = None
+    error_message: str | None = None
+    updated_at: datetime
+    chunks: list[KnowledgeChunkOut] = Field(default_factory=list)
+
+
 class KnowledgeCreateJson(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     content: str = Field(min_length=1)
     source_type: Literal["text", "pdf"] = "text"
+    folder_id: str | None = None
 
 
 class SkillOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    slug: str
     name: str
     description: str
     instructions: str
@@ -49,14 +103,29 @@ class SkillOut(BaseModel):
 
 class SkillCreate(BaseModel):
     name: str = Field(min_length=1, max_length=255)
+    slug: str | None = Field(default=None, max_length=128)
     description: str = ""
     instructions: str = Field(min_length=1)
+
+    @field_validator("slug")
+    @classmethod
+    def validate_slug(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = normalize_slug(value)
+        if not cleaned:
+            raise ValueError("slug must be non-empty lowercase kebab-case [a-z0-9-]+")
+        return cleaned
 
 
 class SkillUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
     instructions: str | None = Field(default=None, min_length=1)
+
+
+SkillCreateIn = SkillCreate
+SkillUpdateIn = SkillUpdate
 
 
 class AgentBehaviorFlags(BaseModel):
@@ -78,6 +147,8 @@ class AgentOut(BaseModel):
     behaviors: AgentBehaviorFlags
     enabled_knowledge_ids: list[str]
     enabled_skill_ids: list[str]
+    knowledge_folder_rules: dict[str, bool] = Field(default_factory=dict)
+    knowledge_overrides: dict[str, bool] = Field(default_factory=dict)
     created_at: datetime
     updated_at: datetime
 
@@ -88,7 +159,7 @@ class AgentCreate(BaseModel):
     default_model_id: str | None = None
     fallback_model_id: str | None = None
     temperature_preset: TemperaturePreset = "balance"
-    temperature_value: float | None = 0.5
+    temperature_value: float | None = None
     personality_preset: PersonalityPreset = "professional"
     system_prompt: str | None = None
     behaviors: AgentBehaviorFlags = Field(default_factory=AgentBehaviorFlags)
@@ -110,13 +181,18 @@ class AgentUpdate(BaseModel):
 
 class AgentLinkToggleIn(BaseModel):
     is_enabled: bool | None = None
-    enabled: bool | None = None
 
 
 class AgentKnowledgeToggleOut(BaseModel):
     agent_id: str
     source_id: str
     is_enabled: bool
+
+
+class AgentKnowledgeFolderToggleOut(BaseModel):
+    agent_id: str
+    folder_id: str
+    is_enabled: bool | None
 
 
 class AgentSkillToggleOut(BaseModel):
@@ -140,7 +216,7 @@ class MessageOut(BaseModel):
     conversation_id: str
     role: Literal["user", "assistant"]
     content: str
-    sources_used: list[SourceCitation | str] | None = None
+    sources_used: list[SourceCitation | str] = Field(default_factory=list)
     model_used: str | None = None
     latency_ms: int | None = None
     created_at: datetime

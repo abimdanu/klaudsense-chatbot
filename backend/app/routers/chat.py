@@ -6,12 +6,51 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.database import get_db
-from app.models import AgentORM, ConversationORM, MessageORM
-from app.schemas import ChatRequest, ChatResponse
+from app.models import (
+    AgentORM,
+    AgentSkillORM,
+    ConversationORM,
+    MessageORM,
+    SkillORM,
+)
+from app.schemas import ChatRequest, ChatResponse, SourceCitation
+from app.services.llm_router import generate_chat_completion, resolve_temperature
 from app.services.retriever import retrieve_agent_context
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+def _build_system_prompt(
+    agent: AgentORM,
+    enabled_skills: list[SkillORM],
+    sources_used: list[SourceCitation],
+) -> str:
+    sections: list[str] = []
+    if agent.system_prompt.strip():
+        sections.append(agent.system_prompt.strip())
+
+    for skill in enabled_skills:
+        sections.append(f"## Active Skill: {skill.name}\n{skill.instructions.strip()}")
+
+    if sources_used:
+        excerpts = "\n\n".join(
+            f"[{item.source_title} #{item.chunk_index}]\n{item.snippet}"
+            for item in sources_used
+        )
+        sections.append(
+            "## Retrieved Knowledge Context\n"
+            "Use the following verified workspace excerpts when relevant and ground your answer in them.\n\n"
+            f"{excerpts}"
+        )
+    elif agent.behaviors.get("strict_rag_grounding", True):
+        sections.append(
+            "## Retrieved Knowledge Context\n"
+            "No matching workspace knowledge chunks were retrieved. Do not fabricate unverified facts."
+        )
+
+    return "\n\n".join(sections)
 
 
 @router.post("", response_model=ChatResponse)
@@ -20,7 +59,15 @@ async def send_chat(
     db: AsyncSession = Depends(get_db),
 ) -> ChatResponse:
     started = time.perf_counter()
-    agent = await db.get(AgentORM, payload.agent_id)
+    user_created_at = datetime.now(timezone.utc)
+    agent_result = await db.execute(
+        select(AgentORM).where(
+            AgentORM.id == payload.agent_id,
+            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.archived_at.is_(None),
+        )
+    )
+    agent = agent_result.scalar_one_or_none()
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -28,51 +75,92 @@ async def send_chat(
         )
 
     user_text = payload.message.strip()
+
+    skills_result = await db.execute(
+        select(SkillORM)
+        .join(AgentSkillORM, AgentSkillORM.skill_id == SkillORM.id)
+        .where(
+            AgentSkillORM.agent_id == agent.id,
+            SkillORM.workspace_id == settings.default_workspace_id,
+        )
+        .order_by(AgentSkillORM.position.asc(), SkillORM.name.asc())
+    )
+    enabled_skills = list(skills_result.scalars().all())
+
     sources_used = await retrieve_agent_context(
         db=db,
         agent_id=agent.id,
         query=user_text,
+        workspace_id=settings.default_workspace_id,
     )
 
-    if sources_used:
-        context_lines = [
-            f"- [{item.source_title} #{item.chunk_index} | score={item.score}] {item.snippet}"
-            for item in sources_used
-        ]
-        reply = (
-            f"[{agent.name}] Retrieved {len(sources_used)} grounded context chunk(s) for "
-            f'"{user_text}":\n' + "\n".join(context_lines)
+    effective_system_prompt = _build_system_prompt(
+        agent=agent,
+        enabled_skills=enabled_skills,
+        sources_used=sources_used,
+    )
+
+    conversation: ConversationORM | None = None
+    history_messages: list[dict[str, str]] = []
+    if not payload.is_sandbox:
+        conv_result = await db.execute(
+            select(ConversationORM).where(
+                ConversationORM.workspace_id == settings.default_workspace_id,
+                ConversationORM.agent_id == agent.id,
+                ConversationORM.session_id == payload.session_id,
+            )
         )
-    else:
-        reply = (
-            f'[{agent.name}] No matching knowledge chunks found for "{user_text}". '
-            "Live LLM generation will be wired in BE-03."
-        )
+        conversation = conv_result.scalar_one_or_none()
+        if conversation is not None:
+            prior_result = await db.execute(
+                select(MessageORM)
+                .where(MessageORM.conversation_id == conversation.id)
+                .order_by(MessageORM.created_at.asc(), MessageORM.id.asc())
+                .limit(20)
+            )
+            for msg in prior_result.scalars().all():
+                if msg.role in {"user", "assistant"}:
+                    history_messages.append({"role": msg.role, "content": msg.content})
+
+    history_messages.append({"role": "user", "content": user_text})
+
+    temperature = resolve_temperature(agent)
+    reply, model_used = await generate_chat_completion(
+        model_id=agent.default_model_id,
+        fallback_model_id=agent.fallback_model_id,
+        system_prompt=effective_system_prompt,
+        messages=history_messages,
+        temperature=temperature,
+        db=db,
+    )
 
     latency_ms = max(1, int((time.perf_counter() - started) * 1000))
 
     if not payload.is_sandbox:
-        now = datetime.now(timezone.utc)
-        conv_result = await db.execute(
-            select(ConversationORM).where(ConversationORM.session_id == payload.session_id)
+        assistant_created_at = max(
+            datetime.now(timezone.utc),
+            user_created_at + timedelta(microseconds=1),
         )
-        conversation = conv_result.scalar_one_or_none()
         if conversation is None:
             conversation = ConversationORM(
                 id=f"conv_{uuid4().hex[:10]}",
+                workspace_id=settings.default_workspace_id,
                 session_id=payload.session_id,
                 agent_id=agent.id,
                 agent_name=agent.name,
                 channel="web_widget",
+                status="open",
                 last_message_preview=reply[:240],
-                created_at=now,
-                updated_at=now,
+                last_message_at=assistant_created_at,
+                created_at=user_created_at,
+                updated_at=assistant_created_at,
             )
             db.add(conversation)
             await db.flush()
         else:
             conversation.last_message_preview = reply[:240]
-            conversation.updated_at = now
+            conversation.last_message_at = assistant_created_at
+            conversation.updated_at = assistant_created_at
 
         db.add(
             MessageORM(
@@ -80,7 +168,8 @@ async def send_chat(
                 conversation_id=conversation.id,
                 role="user",
                 content=user_text,
-                created_at=now,
+                sources_used=[],
+                created_at=user_created_at,
             )
         )
         db.add(
@@ -90,9 +179,9 @@ async def send_chat(
                 role="assistant",
                 content=reply,
                 sources_used=[item.model_dump() for item in sources_used],
-                model_used=agent.default_model_id,
+                model_used=model_used,
                 latency_ms=latency_ms,
-                created_at=now + timedelta(milliseconds=latency_ms),
+                created_at=assistant_created_at,
             )
         )
         await db.commit()
@@ -101,6 +190,6 @@ async def send_chat(
         session_id=payload.session_id,
         reply=reply,
         sources_used=sources_used,
-        model_used=agent.default_model_id,
+        model_used=model_used,
         latency_ms=latency_ms,
     )

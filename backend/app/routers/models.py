@@ -1,17 +1,12 @@
 from fastapi import APIRouter, Body, Depends, HTTPException, status
-from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models import ModelConfigORM
-from app.schemas import ModelConfigOut
+from app.schemas import ModelConfigOut, ModelToggleIn
 
 router = APIRouter(prefix="/models", tags=["models"])
-
-
-class ModelToggleIn(BaseModel):
-    is_active: bool | None = None
 
 
 @router.get("", response_model=list[ModelConfigOut])

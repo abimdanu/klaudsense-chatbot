@@ -1,7 +1,20 @@
 from datetime import datetime, timezone
 
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Index, Integer, String, Text
+from sqlalchemy import (
+    Boolean,
+    CheckConstraint,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    desc,
+    text,
+)
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -11,6 +24,27 @@ from app.database import Base
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+class WorkspaceORM(Base):
+    __tablename__ = "workspaces"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
 
 
 class ModelConfigORM(Base):
@@ -25,12 +59,49 @@ class ModelConfigORM(Base):
 
 class AgentORM(Base):
     __tablename__ = "agents"
+    __table_args__ = (
+        CheckConstraint(
+            "(temperature_preset = 'custom' AND temperature_value IS NOT NULL) "
+            "OR (temperature_preset <> 'custom' AND temperature_value IS NULL)",
+            name="ck_agents_temperature_custom_consistency",
+        ),
+        CheckConstraint(
+            "temperature_value IS NULL OR (temperature_value >= 0 AND temperature_value <= 2)",
+            name="ck_agents_temperature_value_range",
+        ),
+        CheckConstraint(
+            "fallback_model_id IS DISTINCT FROM default_model_id",
+            name="ck_agents_distinct_models",
+        ),
+        Index(
+            "agents_ws_lower_name_uq",
+            "workspace_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_where=text("archived_at IS NULL"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=lambda: settings.default_workspace_id,
+    )
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
-    default_model_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    fallback_model_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    default_model_id: Mapped[str] = mapped_column(
+        String(255),
+        ForeignKey("model_configs.id", onupdate="CASCADE", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    fallback_model_id: Mapped[str | None] = mapped_column(
+        String(255),
+        ForeignKey("model_configs.id", onupdate="CASCADE", ondelete="SET NULL"),
+        nullable=True,
+    )
     temperature_preset: Mapped[str] = mapped_column(String(32), nullable=False, default="balance")
     temperature_value: Mapped[float | None] = mapped_column(Float, nullable=True)
     personality_preset: Mapped[str] = mapped_column(String(32), nullable=False, default="professional")
@@ -44,10 +115,17 @@ class AgentORM(Base):
             "allow_silent_replies": False,
         },
     )
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
     knowledge_links: Mapped[list["AgentKnowledgeORM"]] = relationship(
+        cascade="all, delete-orphan",
+        lazy="selectin",
+    )
+    folder_links: Mapped[list["AgentKnowledgeFolderORM"]] = relationship(
         cascade="all, delete-orphan",
         lazy="selectin",
     )
@@ -57,21 +135,105 @@ class AgentORM(Base):
     )
 
 
+class KnowledgeFolderORM(Base):
+    __tablename__ = "knowledge_folders"
+    __table_args__ = (
+        CheckConstraint(
+            "parent_id IS DISTINCT FROM id",
+            name="ck_knowledge_folders_parent_not_self",
+        ),
+        Index(
+            "knowledge_folders_sibling_name_uq",
+            "workspace_id",
+            "parent_id",
+            text("lower(name)"),
+            unique=True,
+            postgresql_nulls_not_distinct=True,
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(Text, primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=lambda: settings.default_workspace_id,
+    )
+    parent_id: Mapped[str | None] = mapped_column(
+        Text,
+        ForeignKey("knowledge_folders.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+    )
+    name: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
 class KnowledgeSourceORM(Base):
     __tablename__ = "knowledge_sources"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('processing', 'ready', 'failed')",
+            name="ck_knowledge_sources_status",
+        ),
+        CheckConstraint(
+            "source_type IN ('pdf', 'text')",
+            name="ck_knowledge_sources_source_type",
+        ),
+        Index("ix_knowledge_sources_workspace_folder", "workspace_id", "folder_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=lambda: settings.default_workspace_id,
+    )
+    folder_id: Mapped[str | None] = mapped_column(
+        Text,
+        ForeignKey("knowledge_folders.id", ondelete="RESTRICT"),
+        nullable=True,
+    )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
     content_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
+    error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
 
 
 class KnowledgeChunkORM(Base):
     __tablename__ = "knowledge_chunks"
     __table_args__ = (
+        UniqueConstraint(
+            "source_id",
+            "chunk_index",
+            name="uq_knowledge_chunks_source_chunk",
+        ),
         Index(
             "ix_knowledge_chunks_embedding_hnsw",
             "embedding",
@@ -90,6 +252,7 @@ class KnowledgeChunkORM(Base):
     )
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
+    token_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(settings.embedding_dim),
         nullable=True,
@@ -98,13 +261,37 @@ class KnowledgeChunkORM(Base):
 
 class SkillORM(Base):
     __tablename__ = "skills"
+    __table_args__ = (
+        Index(
+            "skills_ws_lower_name_uq",
+            "workspace_id",
+            text("lower(name)"),
+            unique=True,
+        ),
+        Index(
+            "skills_ws_lower_slug_uq",
+            "workspace_id",
+            text("lower(slug)"),
+            unique=True,
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=lambda: settings.default_workspace_id,
+    )
+    slug: Mapped[str] = mapped_column(String(128), nullable=False)
     name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str] = mapped_column(Text, nullable=False, default="")
     instructions: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
 
 class AgentKnowledgeORM(Base):
@@ -120,6 +307,29 @@ class AgentKnowledgeORM(Base):
         ForeignKey("knowledge_sources.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=True,
+        server_default=text("true"),
+    )
+
+
+class AgentKnowledgeFolderORM(Base):
+    __tablename__ = "agent_knowledge_folders"
+
+    agent_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("agents.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    folder_id: Mapped[str] = mapped_column(
+        Text,
+        ForeignKey("knowledge_folders.id", ondelete="CASCADE"),
+        primary_key=True,
+        index=True,
+    )
+    is_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False)
 
 
 class AgentSkillORM(Base):
@@ -135,23 +345,74 @@ class AgentSkillORM(Base):
         ForeignKey("skills.id", ondelete="CASCADE"),
         primary_key=True,
     )
+    position: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
 
 
 class ConversationORM(Base):
     __tablename__ = "conversations"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'closed')", name="ck_conversations_status"),
+        UniqueConstraint("agent_id", "session_id", name="uq_conversations_agent_session"),
+        Index("ix_conversations_agent_last_message_at", "agent_id", desc("last_message_at")),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    session_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True, index=True)
-    agent_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="RESTRICT"),
+        nullable=False,
+        index=True,
+        default=lambda: settings.default_workspace_id,
+    )
+    session_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    agent_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("agents.id", ondelete="RESTRICT"),
+        nullable=False,
+    )
     agent_name: Mapped[str] = mapped_column(String(255), nullable=False)
     channel: Mapped[str] = mapped_column(String(32), nullable=False, default="web_widget")
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="open",
+        server_default=text("'open'"),
+    )
     last_message_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    last_message_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
+    )
 
 
 class MessageORM(Base):
     __tablename__ = "messages"
+    __table_args__ = (
+        CheckConstraint(
+            "role IN ('user', 'assistant', 'system', 'tool')",
+            name="ck_messages_role",
+        ),
+        CheckConstraint(
+            "latency_ms IS NULL OR latency_ms >= 0",
+            name="ck_messages_latency_ms",
+        ),
+        CheckConstraint(
+            "jsonb_typeof(sources_used) = 'array'",
+            name="ck_messages_sources_used_array",
+        ),
+        Index("ix_messages_conversation_created_id", "conversation_id", "created_at", "id"),
+    )
 
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     conversation_id: Mapped[str] = mapped_column(
@@ -162,7 +423,12 @@ class MessageORM(Base):
     )
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
-    sources_used: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
+    sources_used: Mapped[list] = mapped_column(
+        JSONB,
+        nullable=False,
+        default=list,
+        server_default=text("'[]'::jsonb"),
+    )
     model_used: Mapped[str | None] = mapped_column(String(255), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)

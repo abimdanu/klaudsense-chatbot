@@ -1,0 +1,279 @@
+import asyncio
+import logging
+import re
+
+import boto3
+from google import genai
+from google.genai import types
+from openai import AsyncOpenAI
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.database import AsyncSessionLocal
+from app.models import AgentORM, ModelConfigORM
+
+logger = logging.getLogger(__name__)
+
+_TEMPERATURE_MAP: dict[str, float] = {
+    "precise": 0.1,
+    "balance": 0.5,
+    "balanced": 0.5,
+    "creative": 0.8,
+    "default": 0.5,
+}
+
+
+def resolve_temperature(agent: AgentORM) -> float:
+    preset = (agent.temperature_preset or "default").lower()
+    if preset == "custom":
+        raw = agent.temperature_value if agent.temperature_value is not None else 0.5
+        return max(0.0, min(1.0, float(raw)))
+    return _TEMPERATURE_MAP.get(preset, 0.5)
+
+
+def _has_real_key(value: str) -> bool:
+    cleaned = value.strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    return not any(token in lowered for token in ("placeholder", "changeme", "your-", "xxx"))
+
+
+def _detect_provider(model_id: str) -> tuple[str, str]:
+    if model_id.startswith("bedrock/"):
+        return "bedrock", model_id.removeprefix("bedrock/")
+    if model_id.startswith(("anthropic.", "amazon.", "meta.")):
+        return "bedrock", model_id
+
+    if model_id.startswith("gemini/"):
+        return "gemini", model_id.removeprefix("gemini/")
+    if model_id.startswith("google/"):
+        return "gemini", model_id.removeprefix("google/")
+    if model_id.startswith("gemini-"):
+        return "gemini", model_id
+
+    if model_id.startswith("openai/"):
+        return "openai", model_id.removeprefix("openai/")
+    if model_id.startswith(("gpt-", "o1-", "o3-", "o4-")):
+        return "openai", model_id
+
+    raise ValueError(f"Unsupported model identifier: {model_id}")
+
+
+def _call_bedrock_sync(
+    clean_model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    client_kwargs: dict[str, str] = {"region_name": settings.aws_region}
+    if _has_real_key(settings.aws_access_key_id) and _has_real_key(settings.aws_secret_access_key):
+        client_kwargs["aws_access_key_id"] = settings.aws_access_key_id
+        client_kwargs["aws_secret_access_key"] = settings.aws_secret_access_key
+    elif not _has_real_key(settings.aws_access_key_id):
+        raise RuntimeError("AWS Bedrock credentials are not configured")
+
+    client = boto3.client("bedrock-runtime", **client_kwargs)
+    converse_messages = [
+        {"role": m["role"], "content": [{"text": m["content"]}]}
+        for m in messages
+    ]
+    response = client.converse(
+        modelId=clean_model_id,
+        system=[{"text": system_prompt}],
+        messages=converse_messages,
+        inferenceConfig={"temperature": temperature, "maxTokens": max_tokens},
+    )
+    parts = response.get("output", {}).get("message", {}).get("content", [])
+    text_blocks = [part["text"] for part in parts if isinstance(part, dict) and "text" in part]
+    reply = "\n".join(text_blocks).strip()
+    if not reply:
+        raise RuntimeError("Bedrock returned an empty completion")
+    return reply
+
+
+async def _call_gemini(
+    clean_model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    if not _has_real_key(settings.gemini_api_key):
+        raise RuntimeError("GEMINI_API_KEY is not configured")
+
+    client = genai.Client(api_key=settings.gemini_api_key)
+    contents = [
+        types.Content(
+            role="model" if m["role"] == "assistant" else "user",
+            parts=[types.Part.from_text(text=m["content"])],
+        )
+        for m in messages
+    ]
+    response = await client.aio.models.generate_content(
+        model=clean_model_id,
+        contents=contents,
+        config=types.GenerateContentConfig(
+            system_instruction=system_prompt,
+            temperature=temperature,
+            max_output_tokens=max_tokens,
+        ),
+    )
+    reply = (response.text or "").strip()
+    if not reply:
+        raise RuntimeError("Gemini returned an empty completion")
+    return reply
+
+
+async def _call_openai(
+    clean_model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    if not _has_real_key(settings.openai_api_key):
+        raise RuntimeError("OPENAI_API_KEY is not configured")
+
+    client = AsyncOpenAI(api_key=settings.openai_api_key)
+    chat_messages = [{"role": "system", "content": system_prompt}, *messages]
+    response = await client.chat.completions.create(
+        model=clean_model_id,
+        messages=chat_messages,  # type: ignore[arg-type]
+        temperature=temperature,
+        max_tokens=max_tokens,
+    )
+    reply = (response.choices[0].message.content or "").strip()
+    if not reply:
+        raise RuntimeError("OpenAI returned an empty completion")
+    return reply
+
+
+async def _invoke_provider(
+    model_id: str,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int,
+) -> str:
+    provider, clean_id = _detect_provider(model_id)
+    if provider == "bedrock":
+        return await asyncio.to_thread(
+            _call_bedrock_sync,
+            clean_id,
+            system_prompt,
+            messages,
+            temperature,
+            max_tokens,
+        )
+    if provider == "gemini":
+        return await _call_gemini(
+            clean_id,
+            system_prompt,
+            messages,
+            temperature,
+            max_tokens,
+        )
+    return await _call_openai(
+        clean_id,
+        system_prompt,
+        messages,
+        temperature,
+        max_tokens,
+    )
+
+
+async def _get_model_status_map(
+    candidates: list[str],
+    db: AsyncSession | None,
+) -> dict[str, bool]:
+    stmt = select(ModelConfigORM.id, ModelConfigORM.is_active).where(
+        ModelConfigORM.id.in_(candidates)
+    )
+    if db is not None:
+        rows = (await db.execute(stmt)).all()
+        return {row[0]: bool(row[1]) for row in rows}
+
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(stmt)).all()
+        return {row[0]: bool(row[1]) for row in rows}
+
+
+def _grounded_local_fallback(system_prompt: str, messages: list[dict[str, str]]) -> str:
+    user_query = next(
+        (m["content"] for m in reversed(messages) if m.get("role") == "user"),
+        "",
+    )
+    marker = "## Retrieved Knowledge Context"
+    if marker in system_prompt:
+        context_block = system_prompt.split(marker, 1)[1].strip()
+        if "No matching workspace knowledge chunks were retrieved." in context_block:
+            return (
+                "[Local Grounded Fallback] No matching workspace knowledge chunks were found "
+                "for this query, and no live LLM provider credentials are configured."
+            )
+        lines = [line.strip() for line in context_block.splitlines() if line.strip()]
+        cited_source: str | None = None
+        candidates: list[tuple[int, str, str | None]] = []
+        query_terms = set(re.findall(r"[a-z0-9]+", user_query.lower()))
+
+        for line in lines:
+            if line.startswith("Use the following"):
+                continue
+            if line.startswith("[") and line.endswith("]"):
+                cited_source = line[1:-1].rsplit(" #", 1)[0]
+                continue
+            for sentence in re.split(r"(?<=[.!?])\s+", line):
+                cleaned = sentence.strip()
+                if not cleaned:
+                    continue
+                sentence_terms = set(re.findall(r"[a-z0-9]+", cleaned.lower()))
+                candidates.append((len(query_terms & sentence_terms), cleaned, cited_source))
+
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        if candidates:
+            top_score, best_sentence, source_name = candidates[0]
+            if top_score > 0:
+                prefix = f"According to {source_name}, " if source_name else ""
+                return f"[Local Grounded Fallback] {prefix}{best_sentence}"
+            return f"[Local Grounded Fallback] {best_sentence}"
+
+    return (
+        "[Local Grounded Fallback] No live LLM provider credentials are configured and no "
+        "matching knowledge context was retrieved for this request."
+    )
+
+
+async def generate_chat_completion(
+    model_id: str,
+    fallback_model_id: str | None,
+    system_prompt: str,
+    messages: list[dict[str, str]],
+    temperature: float,
+    max_tokens: int = 1024,
+    db: AsyncSession | None = None,
+) -> tuple[str, str]:
+    candidates: list[str] = [model_id]
+    if fallback_model_id and fallback_model_id != model_id:
+        candidates.append(fallback_model_id)
+    active_map = await _get_model_status_map(candidates, db)
+
+    for candidate in candidates:
+        if active_map.get(candidate) is False:
+            logger.warning("Skipping inactive model '%s' during routing.", candidate)
+            continue
+        try:
+            reply = await _invoke_provider(
+                model_id=candidate,
+                system_prompt=system_prompt,
+                messages=messages,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            return reply, candidate
+        except Exception as exc:
+            logger.warning("Model '%s' failed (%s); trying fallback if available.", candidate, exc)
+
+    return _grounded_local_fallback(system_prompt, messages), f"{model_id} (local-fallback)"

@@ -9,8 +9,9 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "postgresql+asyncpg://kaio:kaio@localhost:5432/kaio"
-    cors_origins: str = "http://localhost:5173"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     embedding_dim: int = 1536
+    default_workspace_id: str = "ws_default"
 
     aws_region: str = "ap-southeast-1"
     aws_access_key_id: str = ""
