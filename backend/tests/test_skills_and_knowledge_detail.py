@@ -54,14 +54,33 @@ async def test_skill_slug_creation_immutability_conflict_and_search(
         assert put_resp.json()["slug"] == expected_slug
         assert put_resp.json()["name"] == f"Updated Skill {suffix}"
 
-        # GET /api/skills?q= searches by slug or name
+        # GET /api/skills?q= searches by slug or name and includes accurate agent_count
         by_slug = await client.get(f"/api/skills?q={expected_slug}")
         assert by_slug.status_code == 200
         assert [item["id"] for item in by_slug.json()] == [skill_id]
+        assert by_slug.json()[0]["agent_count"] == 0
+
+        # Attach skill to a temporary active agent -> agent_count increments to 1
+        agent_resp = await client.post(
+            "/api/agents",
+            json={
+                "name": f"Skill Count Agent {suffix}",
+                "enabled_skill_ids": [skill_id],
+            },
+        )
+        assert agent_resp.status_code == 201, agent_resp.text
+        temp_agent_id = agent_resp.json()["id"]
+        try:
+            with_agent = await client.get(f"/api/skills?q={expected_slug}")
+            assert with_agent.status_code == 200
+            assert with_agent.json()[0]["agent_count"] == 1
+        finally:
+            await client.delete(f"/api/agents/{temp_agent_id}")
 
         by_name = await client.get(f"/api/skills?q=Updated%20Skill%20{suffix}")
         assert by_name.status_code == 200
         assert [item["id"] for item in by_name.json()] == [skill_id]
+        assert by_name.json()[0]["agent_count"] == 0
     finally:
         if skill_id:
             await client.delete(f"/api/skills/{skill_id}")

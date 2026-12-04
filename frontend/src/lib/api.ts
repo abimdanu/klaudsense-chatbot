@@ -579,7 +579,14 @@ export const api = {
       return requestJson<Skill[]>(`/api/skills${suffix}`);
     }
     await wait();
-    const list = structuredClone(store.skills);
+    const attachCounts = (items: Skill[]): Skill[] =>
+      items.map((item) => ({
+        ...item,
+        agent_count: store.agents.filter((ag) =>
+          ag.enabled_skill_ids.includes(item.id)
+        ).length,
+      }));
+    const list = attachCounts(structuredClone(store.skills));
     if (!trimmed) return list;
     const lower = trimmed.toLowerCase();
     return list.filter(
@@ -620,6 +627,7 @@ export const api = {
       name: cleanName,
       description: payload.description.trim(),
       instructions: payload.instructions.trim(),
+      agent_count: 0,
       created_at: now,
       updated_at: now,
     };
@@ -651,6 +659,8 @@ export const api = {
       name: payload.name.trim(),
       description: payload.description.trim(),
       instructions: payload.instructions.trim(),
+      agent_count: store.agents.filter((ag) => ag.enabled_skill_ids.includes(id))
+        .length,
       updated_at: new Date().toISOString(),
     };
     store.skills[index] = updated;

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Plus, Search, Trash2, X } from "lucide-react";
-import { Link } from "react-router-dom";
+import { Bot, Plus, Search, Trash2, X } from "lucide-react";
+import { Link, useNavigate } from "react-router-dom";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api } from "../lib/api";
 import type { Skill } from "../types/kaio";
-import { toKebabSlug } from "../utils/format";
+import { formatShortDate, toKebabSlug } from "../utils/format";
 
 function SkillsEmptyGraphic() {
   return (
@@ -28,6 +28,7 @@ function SkillsEmptyGraphic() {
 }
 
 export function SkillsPage() {
+  const navigate = useNavigate();
   const [allSkills, setAllSkills] = useState<Skill[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -280,7 +281,7 @@ export function SkillsPage() {
             {[0, 1, 2].map((slot) => (
               <div
                 key={slot}
-                className="h-24 animate-pulse rounded-lg border border-outline bg-card"
+                className="h-36 animate-pulse rounded-lg border border-outline bg-card"
               />
             ))}
           </div>
@@ -328,39 +329,61 @@ export function SkillsPage() {
             {filteredSkills.map((skill) => (
               <article
                 key={skill.id}
-                className="group flex items-start justify-between gap-3 rounded-lg border border-outline bg-card p-4 transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+                onClick={() => navigate(`/skills/${skill.id}`)}
+                className="group flex h-full cursor-pointer flex-col rounded-lg border border-outline bg-card transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
               >
-                <Link
-                  to={`/skills/${skill.id}`}
-                  className="min-w-0 flex-1 focus-visible:outline-2 focus-visible:outline-primary"
-                >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <h2 className="truncate text-sm font-semibold leading-5 tracking-[-0.015em] text-ink group-hover:text-white">
+                <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Link
+                      to={`/skills/${skill.id}`}
+                      onClick={(event) => event.stopPropagation()}
+                      className="block truncate text-sm font-semibold leading-5 tracking-[-0.015em] text-ink group-hover:text-white focus-visible:outline-2 focus-visible:outline-primary"
+                    >
                       {skill.name}
-                    </h2>
-                    <span className="rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                    </Link>
+                    <span className="block truncate font-mono text-xs text-slate-400">
                       {skill.slug}
                     </span>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-xs leading-4.5 text-ink-muted">
+
+                  <button
+                    type="button"
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      void handleDelete(skill.id);
+                    }}
+                    disabled={deletingId === skill.id}
+                    aria-label={`Delete ${skill.name}`}
+                    title="Delete skill"
+                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+                  >
+                    <Trash2
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                  </button>
+                </div>
+
+                <div className="flex-1 border-y border-slate-800/80 px-4 py-3">
+                  <p className="line-clamp-2 text-xs leading-4.5 text-ink-muted">
                     {skill.description || "No description provided."}
                   </p>
-                </Link>
+                </div>
 
-                <button
-                  type="button"
-                  onClick={() => void handleDelete(skill.id)}
-                  disabled={deletingId === skill.id}
-                  aria-label={`Delete ${skill.name}`}
-                  title="Delete skill"
-                  className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-                >
-                  <Trash2
-                    className="h-3.5 w-3.5"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                </button>
+                <div className="flex items-center justify-between gap-4 px-4 py-2.5 font-mono text-xs text-slate-400">
+                  <span className="inline-flex items-center gap-1.5 tabular-nums">
+                    <Bot
+                      className="h-3.5 w-3.5 shrink-0"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    {skill.agent_count} {skill.agent_count === 1 ? "agent" : "agents"}
+                  </span>
+                  <span className="text-[11px] tabular-nums">
+                    Updated {formatShortDate(skill.updated_at || skill.created_at)}
+                  </span>
+                </div>
               </article>
             ))}
           </div>

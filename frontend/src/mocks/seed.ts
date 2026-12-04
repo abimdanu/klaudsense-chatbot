@@ -73,6 +73,7 @@ export const SEED_SKILLS: Skill[] = [
       "Qualifies B2B prospects by capturing team size, cloud stack, and deployment timeline before recommending a scope.",
     instructions:
       "Ask concise discovery questions one at a time: current cloud provider, monthly support volume, and target go-live window. Summarize requirements before proposing next steps.",
+    agent_count: 1,
     created_at: "2026-11-27T08:30:00Z",
     updated_at: "2026-12-01T10:00:00Z",
   },
@@ -84,6 +85,7 @@ export const SEED_SKILLS: Skill[] = [
       "Addresses security, data residency, and multi-model vendor lock-in questions using grounded Klaudsense architecture facts.",
     instructions:
       "When a visitor raises data privacy or vendor lock-in concerns, explain Kaio's model-agnostic routing and private knowledge isolation without making unverified compliance claims.",
+    agent_count: 2,
     created_at: "2026-11-28T10:45:00Z",
     updated_at: "2026-12-01T16:10:00Z",
   },
@@ -95,6 +97,7 @@ export const SEED_SKILLS: Skill[] = [
       "Guides qualified visitors to schedule a technical scoping session with the Klaudsense solutions team.",
     instructions:
       "Once scope and timeline are clear, offer a 30-minute technical walkthrough and collect work email, company name, and preferred time zone.",
+    agent_count: 1,
     created_at: "2026-11-29T13:00:00Z",
     updated_at: "2026-12-02T09:15:00Z",
   },

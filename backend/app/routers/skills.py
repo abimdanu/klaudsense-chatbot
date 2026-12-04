@@ -2,24 +2,71 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.database import get_db
-from app.models import SkillORM
+from app.models import AgentORM, AgentSkillORM, SkillORM
 from app.schemas import SkillCreateIn, SkillOut, SkillUpdateIn, normalize_slug
 
 router = APIRouter(prefix="/skills", tags=["skills"])
+
+
+def _serialize_skill(skill: SkillORM, agent_count: int) -> SkillOut:
+    return SkillOut(
+        id=skill.id,
+        slug=skill.slug,
+        name=skill.name,
+        description=skill.description,
+        instructions=skill.instructions,
+        agent_count=agent_count,
+        created_at=skill.created_at,
+        updated_at=skill.updated_at,
+    )
+
+
+async def _get_skill_agent_count(db: AsyncSession, skill_id: str) -> int:
+    result = await db.execute(
+        select(func.count(AgentORM.id))
+        .join(AgentSkillORM, AgentSkillORM.agent_id == AgentORM.id)
+        .where(
+            AgentSkillORM.skill_id == skill_id,
+            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.archived_at.is_(None),
+        )
+    )
+    return int(result.scalar_one() or 0)
 
 
 @router.get("", response_model=list[SkillOut])
 async def list_skills(
     q: str | None = Query(default=None),
     db: AsyncSession = Depends(get_db),
-) -> list[SkillORM]:
-    stmt = select(SkillORM).where(SkillORM.workspace_id == settings.default_workspace_id)
+) -> list[SkillOut]:
+    counts_subq = (
+        select(
+            AgentSkillORM.skill_id,
+            func.count(AgentORM.id).label("agent_count"),
+        )
+        .join(AgentORM, AgentORM.id == AgentSkillORM.agent_id)
+        .where(
+            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.archived_at.is_(None),
+        )
+        .group_by(AgentSkillORM.skill_id)
+        .subquery()
+    )
+
+    stmt = (
+        select(
+            SkillORM,
+            func.coalesce(counts_subq.c.agent_count, 0).label("agent_count"),
+        )
+        .outerjoin(counts_subq, counts_subq.c.skill_id == SkillORM.id)
+        .where(SkillORM.workspace_id == settings.default_workspace_id)
+    )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
         stmt = stmt.where(
@@ -28,15 +75,16 @@ async def list_skills(
                 SkillORM.slug.ilike(pattern),
             )
         )
-    result = await db.execute(stmt.order_by(SkillORM.updated_at.desc()))
-    return list(result.scalars().all())
+
+    rows = (await db.execute(stmt.order_by(SkillORM.updated_at.desc()))).all()
+    return [_serialize_skill(skill, int(agent_count)) for skill, agent_count in rows]
 
 
 @router.post("", response_model=SkillOut, status_code=status.HTTP_201_CREATED)
 async def create_skill(
     payload: SkillCreateIn,
     db: AsyncSession = Depends(get_db),
-) -> SkillORM:
+) -> SkillOut:
     clean_name = payload.name.strip()
     if not clean_name:
         raise HTTPException(
@@ -73,7 +121,7 @@ async def create_skill(
             detail="Skill name already exists in workspace",
         ) from exc
     await db.refresh(skill)
-    return skill
+    return _serialize_skill(skill, 0)
 
 
 @router.put("/{skill_id}", response_model=SkillOut)
@@ -81,7 +129,7 @@ async def update_skill(
     skill_id: str,
     payload: SkillUpdateIn,
     db: AsyncSession = Depends(get_db),
-) -> SkillORM:
+) -> SkillOut:
     skill = await db.get(SkillORM, skill_id)
     if skill is None or skill.workspace_id != settings.default_workspace_id:
         raise HTTPException(
@@ -104,7 +152,8 @@ async def update_skill(
             detail="Skill name already exists in workspace",
         ) from exc
     await db.refresh(skill)
-    return skill
+    agent_count = await _get_skill_agent_count(db, skill_id)
+    return _serialize_skill(skill, agent_count)
 
 
 @router.delete("/{skill_id}", status_code=status.HTTP_204_NO_CONTENT)

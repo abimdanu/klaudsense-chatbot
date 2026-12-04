@@ -79,6 +79,7 @@ export interface Skill {
   name: string;
   description: string;
   instructions: string;
+  agent_count: number;
   created_at: string;
   updated_at: string;
 }
