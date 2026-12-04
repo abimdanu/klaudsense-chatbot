@@ -8,14 +8,11 @@ import {
   Plug,
   SlidersHorizontal,
   Terminal,
-  Trash2,
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
-import {
-  ConfirmUnsavedModal,
-  DELETE_ICON_BTN_CLASS,
-} from "../components/ui/ConfirmUnsavedModal";
+import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
+import { DangerZone } from "../components/ui/DangerZone";
 import { AgentOverviewTab } from "../components/agents/AgentOverviewTab";
 import { KnowledgeTab } from "../components/agents/KnowledgeTab";
 import { McpTab } from "../components/agents/McpTab";
@@ -413,15 +410,13 @@ export function AgentDetailPage() {
     }
   }
 
-  async function handleDeleteAgent() {
+  async function handleConfirmDeleteAgent() {
     if (!draft || deleting) return;
-    if (!window.confirm(`Delete "${draft.name}"? This cannot be undone.`)) {
-      return;
-    }
     setDeleting(true);
     setError(null);
     try {
       await api.deleteAgent(draft.id);
+      registerGuard(null);
       navigate("/agents");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete agent.");
@@ -434,17 +429,6 @@ export function AgentDetailPage() {
     const saveDisabled = !hasUnsavedChanges || saving || deleting;
     return (
       <div className="flex shrink-0 items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void handleDeleteAgent()}
-          disabled={deleting || saving}
-          aria-label="Delete agent"
-          title="Delete agent"
-          className={`inline-flex ${heightClass} w-9 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-        >
-          <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-        </button>
-
         <button
           type="button"
           onClick={() => setDrawerOpen((prev) => !prev)}
@@ -717,6 +701,15 @@ export function AgentDetailPage() {
               )}
 
               {activeTab === "mcp" && <McpTab />}
+
+              <DangerZone
+                description="Deleting this agent removes it from your active workspace and disables any linked chat widget endpoints using this agent."
+                buttonLabel="Delete agent"
+                targetName={savedAgent?.name || draft.name || "Untitled Agent"}
+                busy={deleting}
+                disabled={saving}
+                onConfirm={handleConfirmDeleteAgent}
+              />
             </div>
           </>
         )}
