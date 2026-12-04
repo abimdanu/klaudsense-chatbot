@@ -41,6 +41,7 @@ export interface KnowledgeSource {
   content_preview: string;
   chunk_count: number;
   status: KnowledgeStatus;
+  error_message?: string | null;
   created_at: string;
 }
 

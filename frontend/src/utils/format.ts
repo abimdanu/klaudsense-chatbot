@@ -1,4 +1,4 @@
-import type { SourceCitation, TemperaturePreset } from "../types/kaio";
+import type { KnowledgeSource, SourceCitation, TemperaturePreset } from "../types/kaio";
 
 export function resolvePresetTemperature(
   preset: TemperaturePreset,
@@ -74,4 +74,14 @@ export function formatWordCharCount(text: string): string {
   const trimmed = text.trim();
   const words = trimmed ? trimmed.split(/\s+/).length : 0;
   return `${words} ${words === 1 ? "word" : "words"} · ${text.length} ${text.length === 1 ? "character" : "characters"}`;
+}
+
+export function formatDocCount(count: number): string {
+  return `${count} ${count === 1 ? "doc" : "docs"}`;
+}
+
+export function formatSourceMeta(source: Pick<KnowledgeSource, "source_type" | "chunk_count" | "created_at">): string {
+  const kind = source.source_type.toUpperCase();
+  const chunks = `${source.chunk_count} ${source.chunk_count === 1 ? "chunk" : "chunks"}`;
+  return `${kind} · ${chunks} · ${formatShortDate(source.created_at)}`;
 }

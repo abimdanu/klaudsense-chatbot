@@ -7,12 +7,14 @@ import {
   FolderOpen,
 } from "lucide-react";
 import type { KnowledgeFolder, KnowledgeSource } from "../../types/kaio";
+import { formatDocCount, formatSourceMeta } from "../../utils/format";
 import {
   buildKnowledgeTree,
   resolveEffectiveSourceState,
   resolveFolderRuleState,
   type FolderTreeNode,
 } from "../../utils/knowledgeTree";
+import { SourceStatusDot } from "../ui/SourceStatusDot";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
 interface KnowledgeTabProps {
@@ -78,46 +80,42 @@ export function KnowledgeTab({
     );
     const isBusy = busyId === source.id;
     const indentPx = 20 + depth * 20;
+    const metaLabel = formatSourceMeta(source);
 
     return (
       <div
         key={source.id}
         style={{ paddingLeft: `${indentPx}px` }}
-        className="flex items-start justify-between gap-4 pr-5 py-3.5"
+        className="flex items-center justify-between gap-4 pr-5 py-3.5"
       >
-        <div className="flex items-start gap-3 min-w-0">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
-            <FileText className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
+            <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
 
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[13px] font-medium text-ink">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <SourceStatusDot
+                status={source.status}
+                errorMessage={source.error_message}
+              />
+              <span className="truncate text-sm font-medium text-slate-100">
                 {source.title}
               </span>
-              <span className="rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-                {source.source_type}
-              </span>
-              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                {source.chunk_count} chunks
-              </span>
-              <span
-                className={`rounded-sm border px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                  source.status === "ready"
-                    ? "border-outline bg-surface text-success"
-                    : "border-outline bg-surface text-ink-muted"
-                }`}
-              >
-                {source.status}
-              </span>
             </div>
-            <p className="mt-1 line-clamp-2 text-xs leading-4.5 text-ink-muted">
+            <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
               {source.content_preview}
+            </p>
+            <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums md:hidden">
+              {metaLabel}
             </p>
           </div>
         </div>
 
-        <div className="pt-0.5">
+        <div className="flex shrink-0 items-center gap-4">
+          <span className="hidden font-mono text-[11px] text-slate-500 tabular-nums md:inline">
+            {metaLabel}
+          </span>
           <ToggleSwitch
             label={`Toggle ${source.title}`}
             checked={state.enabled}
@@ -139,7 +137,7 @@ export function KnowledgeTab({
       <div key={node.folder.id}>
         <div
           style={{ paddingLeft: `${indentPx}px` }}
-          className="flex items-center justify-between gap-4 bg-surface/40 pr-5 py-3"
+          className="flex items-center justify-between gap-4 bg-surface/40 pr-5 py-3.5"
         >
           <div className="flex min-w-0 items-center gap-2.5">
             <button
@@ -167,8 +165,8 @@ export function KnowledgeTab({
               {node.folder.name}
             </span>
 
-            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-              ({node.totalDocCount})
+            <span className="shrink-0 font-mono text-xs text-slate-500 tabular-nums">
+              {formatDocCount(node.totalDocCount)}
             </span>
           </div>
 

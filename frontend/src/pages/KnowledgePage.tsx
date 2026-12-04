@@ -19,9 +19,10 @@ import { Link } from "react-router-dom";
 import { RichSelect } from "../components/RichSelect";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { EmptyState } from "../components/ui/EmptyState";
+import { SourceStatusDot } from "../components/ui/SourceStatusDot";
 import { api } from "../lib/api";
 import type { KnowledgeFolder, KnowledgeSource } from "../types/kaio";
-import { formatDateTime } from "../utils/format";
+import { formatDocCount, formatSourceMeta } from "../utils/format";
 import {
   buildKnowledgeTree,
   getDescendantFolderIds,
@@ -431,85 +432,69 @@ export function KnowledgePage() {
   function renderSourceRow(source: KnowledgeSource, depth: number) {
     const isBusy = busyId === source.id;
     const indentPx = 20 + depth * 20;
+    const metaLabel = formatSourceMeta(source);
 
     return (
       <div
         key={source.id}
         style={{ paddingLeft: `${indentPx}px` }}
-        className="flex items-center justify-between gap-3 pr-4 py-3 transition-colors duration-100 hover:bg-elevated"
+        className="flex items-center justify-between gap-4 pr-4 py-3.5 transition-colors duration-100 hover:bg-elevated"
       >
-        <Link
-          to={`/knowledge/${source.id}`}
-          className="group flex min-w-0 flex-1 items-start gap-3 focus-visible:outline-2 focus-visible:outline-primary"
-        >
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted group-hover:border-[#2E3648] group-hover:text-ink">
+        <div className="flex min-w-0 flex-1 items-start gap-3">
+          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
             <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
           </span>
 
           <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-[13px] font-medium text-ink group-hover:text-white">
-                {source.title}
-              </p>
-              <span className="rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-                {source.source_type}
-              </span>
-              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                {source.chunk_count} chunks
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] uppercase ${
-                  source.status === "ready"
-                    ? "text-success"
-                    : source.status === "error" || source.status === "failed"
-                      ? "text-red-300"
-                      : "text-amber-300"
-                }`}
+            <div className="flex items-center gap-2">
+              <SourceStatusDot
+                status={source.status}
+                errorMessage={source.error_message}
+              />
+              <Link
+                to={`/knowledge/${source.id}`}
+                className="min-w-0 truncate text-sm font-medium text-slate-100 transition-colors hover:text-white focus-visible:outline-2 focus-visible:outline-primary"
               >
-                <span
-                  className={`h-1.5 w-1.5 rounded-full ${
-                    source.status === "ready"
-                      ? "bg-success"
-                      : source.status === "error" || source.status === "failed"
-                        ? "bg-red-400"
-                        : "bg-amber-400"
-                  }`}
-                  aria-hidden="true"
-                />
-                {source.status}
-              </span>
-              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-                {formatDateTime(source.created_at)}
-              </span>
+                {source.title}
+              </Link>
             </div>
-            <p className="mt-0.5 truncate text-xs text-ink-muted">
+            <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
               {source.content_preview}
             </p>
+            <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums md:hidden">
+              {metaLabel}
+            </p>
           </div>
-        </Link>
+        </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => openMoveSourceModal(source)}
-            disabled={isBusy}
-            aria-label={`Move ${source.title}`}
-            title="Move document"
-            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink disabled:opacity-50"
-          >
-            <FolderInput className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          </button>
+        <div className="flex shrink-0 items-center gap-4">
+          <span className="hidden font-mono text-[11px] text-slate-500 tabular-nums md:inline">
+            {metaLabel}
+          </span>
 
-          <button
-            type="button"
-            onClick={() => void handleDeleteSource(source.id)}
-            disabled={isBusy}
-            aria-label={`Delete ${source.title}`}
-            title="Delete knowledge source"
-            className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-          >
-            <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => openMoveSourceModal(source)}
+              disabled={isBusy}
+              aria-label={`Move ${source.title}`}
+              title="Move document"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink disabled:opacity-50"
+            >
+              <FolderInput className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => void handleDeleteSource(source.id)}
+              disabled={isBusy}
+              aria-label={`Delete ${source.title}`}
+              title="Delete knowledge source"
+              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+            >
+              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -524,7 +509,7 @@ export function KnowledgePage() {
       <div key={node.folder.id}>
         <div
           style={{ paddingLeft: `${indentPx}px` }}
-          className="flex flex-wrap items-center justify-between gap-3 bg-surface/40 pr-5 py-3 transition-colors duration-100 hover:bg-elevated"
+          className="flex flex-wrap items-center justify-between gap-3 bg-surface/40 pr-5 py-3.5 transition-colors duration-100 hover:bg-elevated"
         >
           <div className="flex min-w-0 items-center gap-2">
             <button
@@ -552,8 +537,8 @@ export function KnowledgePage() {
               {node.folder.name}
             </span>
 
-            <span className="rounded-sm border border-outline bg-card px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
-              {node.totalDocCount} DOCS
+            <span className="shrink-0 font-mono text-xs text-slate-500 tabular-nums">
+              {formatDocCount(node.totalDocCount)}
             </span>
           </div>
 
@@ -758,7 +743,7 @@ export function KnowledgePage() {
         )}
 
         {!loading && hasContent && (
-          <div className="overflow-hidden rounded-lg border border-outline bg-card divide-y divide-outline">
+          <div className="rounded-lg border border-outline bg-card divide-y divide-outline [&>*:first-child]:rounded-t-lg [&>*:last-child]:rounded-b-lg">
             <div className="flex items-center justify-between px-4 py-2.5 font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
               <span>Library Tree</span>
               <span className="tabular-nums">
