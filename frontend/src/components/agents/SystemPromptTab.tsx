@@ -65,7 +65,7 @@ export function SystemPromptTab({
                 className={`h-7 rounded-md border px-2.5 text-xs font-medium transition-colors duration-100 ${
                   active
                     ? "border-active-nav-border bg-active-nav text-ink"
-                    : "border-outline bg-surface text-ink-muted hover:border-[#2E3648] hover:text-ink"
+                    : "border-outline bg-surface text-ink-muted hover:border-[#2E3650] hover:text-ink"
                 }`}
               >
                 {preset.label}

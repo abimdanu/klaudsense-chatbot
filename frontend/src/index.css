@@ -7,15 +7,15 @@
   --color-primary: #216CFD;
   --color-primary-hover: #1B5CE0;
   --color-secondary: #6F34FD;
-  --color-surface: #10131A;
-  --color-sidebar: #131720;
-  --color-topbar: #191F2B;
-  --color-card: #171C26;
-  --color-elevated: #1D2330;
-  --color-outline: #262E3D;
-  --color-active-nav: #182338;
-  --color-active-nav-border: #1F2D4A;
-  --color-bubble-user: #161F33;
+  --color-surface: #090B11;
+  --color-sidebar: #11141E;
+  --color-topbar: #0E111A;
+  --color-card: #11141E;
+  --color-elevated: #171B28;
+  --color-outline: #23293D;
+  --color-active-nav: #161F38;
+  --color-active-nav-border: #2B3960;
+  --color-bubble-user: #141B30;
   --color-ink: #F3F4F6;
   --color-ink-muted: #8B92A5;
   --color-success: #22C55E;
@@ -28,7 +28,7 @@
 
   html,
   body {
-    background-color: #10131A;
+    background-color: #090B11;
     color: #F3F4F6;
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
@@ -69,16 +69,16 @@
   }
 
   ::-webkit-scrollbar-track {
-    background: #10131A;
+    background: #090B11;
   }
 
   ::-webkit-scrollbar-thumb {
-    background: #262E3D;
+    background: #23293D;
     border-radius: 4px;
   }
 
   ::-webkit-scrollbar-thumb:hover {
-    background: #333D52;
+    background: #2E3650;
   }
 
   @media (prefers-reduced-motion: reduce) {
@@ -89,5 +89,20 @@
       animation-iteration-count: 1 !important;
       transition-duration: 0.01ms !important;
     }
+  }
+}
+
+@layer components {
+  .btn-brand {
+    background: linear-gradient(135deg, #216CFD 0%, #6F34FD 100%);
+    color: #FFFFFF;
+    border: 1px solid rgba(111, 52, 253, 0.55);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 2px rgba(0, 0, 0, 0.45);
+    transition: filter 150ms ease, box-shadow 150ms ease, opacity 150ms ease;
+  }
+
+  .btn-brand:hover:not(:disabled) {
+    filter: brightness(1.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(111, 52, 253, 0.35);
   }
 }

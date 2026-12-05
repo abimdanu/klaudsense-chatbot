@@ -9,6 +9,7 @@ import {
   formatSourcesUsed,
 } from "../../utils/format";
 import { MarkdownMessage } from "../ui/MarkdownMessage";
+import { Tooltip } from "../Tooltip";
 
 interface SandboxMessage {
   id: string;
@@ -132,29 +133,33 @@ export function TestChatDrawer({
       <div className="flex shrink-0 items-center justify-between border-b border-outline px-4 py-3">
         <div className="flex items-center gap-2 min-w-0">
           <h2 className="text-sm font-semibold text-ink">Test Sandbox</h2>
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-outline bg-card px-1.5 py-0.5 font-mono text-[10px] font-medium tracking-[0.06em] text-[#C4B5FD]">
+          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#C4B5FD]">
             <span className="h-1.5 w-1.5 rounded-full bg-secondary" aria-hidden="true" />
             DRAFT
           </span>
         </div>
 
         <div className="flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={handleReset}
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-outline bg-card px-2.5 text-xs font-medium text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-          >
-            <RotateCcw className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            Reset
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close test sandbox"
-            className="flex h-7 w-7 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-          >
-            <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <Tooltip content="Reset conversation" side="bottom">
+            <button
+              type="button"
+              onClick={handleReset}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md border border-outline bg-card px-2.5 text-xs font-medium text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+            >
+              <RotateCcw className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              Reset
+            </button>
+          </Tooltip>
+          <Tooltip content="Close test sandbox" side="left">
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close test sandbox"
+              className="flex h-7 w-7 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tooltip>
         </div>
       </div>
 
@@ -207,13 +212,14 @@ export function TestChatDrawer({
                   <>
                     <p className="whitespace-pre-wrap break-words">{message.content}</p>
                     <div className="mt-1.5 flex justify-end">
-                      <time
-                        dateTime={message.createdAt}
-                        title={formatDateTime(message.createdAt)}
-                        className="font-mono text-[10px] text-ink-muted tabular-nums"
-                      >
-                        {formatLocalTime(message.createdAt)}
-                      </time>
+                      <Tooltip content={formatDateTime(message.createdAt)} side="top">
+                        <time
+                          dateTime={message.createdAt}
+                          className="font-mono text-[10px] text-ink-muted tabular-nums"
+                        >
+                          {formatLocalTime(message.createdAt)}
+                        </time>
+                      </Tooltip>
                     </div>
                   </>
                 ) : (
@@ -235,16 +241,17 @@ export function TestChatDrawer({
                           <span className="text-[#4B5565]" aria-hidden="true">
                             ·
                           </span>
-                          <time
-                            dateTime={message.createdAt}
-                            title={formatDateTime(message.createdAt)}
-                            className="whitespace-nowrap tabular-nums"
-                          >
-                            {formatLocalTime(message.createdAt)}
-                          </time>
+                          <Tooltip content={formatDateTime(message.createdAt)} side="top">
+                            <time
+                              dateTime={message.createdAt}
+                              className="whitespace-nowrap tabular-nums"
+                            >
+                              {formatLocalTime(message.createdAt)}
+                            </time>
+                          </Tooltip>
                         </div>
                         {message.modelUsed && (
-                          <span className="min-w-0 truncate text-right">
+                          <span className="min-w-0 truncate text-right font-mono text-[11px] text-slate-400">
                             {formatModelId(message.modelUsed)}
                           </span>
                         )}
@@ -298,7 +305,7 @@ export function TestChatDrawer({
             type="submit"
             disabled={sending || !input.trim()}
             aria-label="Send test message"
-            className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover disabled:opacity-50"
+            className="btn-brand inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md px-3 text-[13px] font-medium transition-all duration-100 disabled:opacity-50"
           >
             <Send className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
             Send

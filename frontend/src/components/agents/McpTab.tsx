@@ -19,7 +19,7 @@ export function McpTab() {
           </div>
         </div>
 
-        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-outline bg-sidebar px-2.5 py-1 font-mono text-[11px] font-medium text-[#C4B5FD]">
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#C4B5FD]">
           <span className="h-1.5 w-1.5 rounded-full bg-secondary" aria-hidden="true" />
           Coming in Phase 2
         </span>

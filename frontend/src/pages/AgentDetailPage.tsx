@@ -11,6 +11,7 @@ import {
   Terminal,
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { Tooltip } from "../components/Tooltip";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
 import { DangerZone } from "../components/ui/DangerZone";
@@ -510,7 +511,7 @@ export function AgentDetailPage() {
           className={`inline-flex ${heightClass} items-center gap-2 rounded-md border px-3 text-[13px] font-medium transition-colors duration-100 ${
             drawerOpen
               ? "border-active-nav-border bg-active-nav text-ink"
-              : "border-outline bg-card text-ink hover:border-[#2E3648] hover:bg-elevated"
+              : "border-outline bg-card text-ink hover:border-[#2E3650] hover:bg-elevated"
           }`}
         >
           <Terminal
@@ -525,9 +526,9 @@ export function AgentDetailPage() {
           type="button"
           onClick={() => void handleSave()}
           disabled={saveDisabled}
-          className={`inline-flex ${heightClass} items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-colors duration-100 ${
+          className={`inline-flex ${heightClass} items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-all duration-100 ${
             hasUnsavedChanges
-              ? "bg-primary text-white hover:bg-primary-hover"
+              ? "btn-brand"
               : "border border-outline bg-card text-ink-muted opacity-55 cursor-not-allowed"
           }`}
         >
@@ -624,21 +625,22 @@ export function AgentDetailPage() {
                       />
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={startHeaderRename}
-                      title="Click to rename agent"
-                      className="group mt-0.5 inline-flex max-w-full items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-primary"
-                    >
-                      <h1 className="truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink group-hover:text-white">
-                        {draft.name || "Untitled Agent"}
-                      </h1>
-                      <Pencil
-                        className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-60 transition-opacity group-hover:text-ink group-hover:opacity-100"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                    </button>
+                    <Tooltip content="Click to rename agent" side="top">
+                      <button
+                        type="button"
+                        onClick={startHeaderRename}
+                        className="group mt-0.5 inline-flex max-w-full items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-primary"
+                      >
+                        <h1 className="truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink group-hover:text-white">
+                          {draft.name || "Untitled Agent"}
+                        </h1>
+                        <Pencil
+                          className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-60 transition-opacity group-hover:text-ink group-hover:opacity-100"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </Tooltip>
                   )}
                   {renameError && (
                     <p role="alert" className="mt-1 text-xs text-red-300">
@@ -690,27 +692,35 @@ export function AgentDetailPage() {
                 <div className="border-b border-outline px-4 py-2 md:px-6">
                   <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-3">
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                      <Link
-                        to="/agents"
-                        onClick={handleBackToAgents}
-                        aria-label="Back to AI Agents"
-                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-                      >
-                        <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                      </Link>
+                      <Tooltip content="Back to AI Agents" side="bottom">
+                        <Link
+                          to="/agents"
+                          onClick={handleBackToAgents}
+                          aria-label="Back to AI Agents"
+                          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+                        >
+                          <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                        </Link>
+                      </Tooltip>
 
                       <span className="truncate text-sm font-semibold text-ink">
                         {draft.name || "Untitled Agent"}
                       </span>
 
-                      <div className="hidden xl:flex min-w-0 items-center gap-1.5 font-mono text-[10px] text-ink-muted tabular-nums">
-                        <span className="max-w-52 truncate rounded-sm border border-outline bg-card px-2 py-0.5">
+                      <div className="hidden xl:flex min-w-0 items-center gap-2 font-mono text-[11px] text-slate-400 tabular-nums">
+                        <span className="max-w-56 truncate uppercase tracking-wider">
                           {formatModelId(draft.default_model_id)}
                         </span>
-                        <span className="shrink-0 rounded-sm border border-outline bg-card px-2 py-0.5">
+                        <span className="text-[#4B5565]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="shrink-0">
                           {formatTemperatureLabel(draft)}
                         </span>
-                        <span className="shrink-0 rounded-sm border border-outline bg-card px-2 py-0.5">
+                        <span className="text-[#4B5565]" aria-hidden="true">
+                          ·
+                        </span>
+                        <span className="shrink-0">
                           {formatDateTime(draft.updated_at)}
                         </span>
                       </div>

@@ -25,7 +25,7 @@ export function ToggleSwitch({
       className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-md border transition-colors duration-100 disabled:opacity-50 ${
         checked
           ? "border-primary bg-primary"
-          : "border-outline bg-surface hover:border-[#2E3648]"
+          : "border-outline bg-surface hover:border-[#2E3650]"
       }`}
     >
       <span

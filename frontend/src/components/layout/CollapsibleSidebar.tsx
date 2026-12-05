@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { Tooltip } from "../Tooltip";
 import { useUnsavedNavigationGuard } from "./UnsavedChangesContext";
 import {
   BookOpen,
@@ -116,7 +117,6 @@ export function CollapsibleSidebar({
           <Link
             to="/agents"
             onClick={(event) => handleSidebarLinkClick(event, "/agents", isMobileDrawer)}
-            title={isCompact ? "Kaio AI Studio" : undefined}
             className="flex h-12 min-w-0 flex-1 items-center gap-3 pl-5.5 focus-visible:outline-2 focus-visible:outline-primary"
           >
             <span className="flex h-5 w-5 shrink-0 items-center justify-center">
@@ -139,19 +139,23 @@ export function CollapsibleSidebar({
           </Link>
 
           {!isMobileDrawer && !isCompact && (
-            <button
-              type="button"
-              onClick={handleHeaderToggle}
-              aria-label={collapsed ? "Pin sidebar open" : "Collapse sidebar"}
-              title={collapsed ? "Pin sidebar open" : "Collapse sidebar"}
-              className="mr-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-100 hover:bg-elevated hover:text-ink"
+            <Tooltip
+              content={collapsed ? "Pin sidebar open" : "Collapse sidebar"}
+              side="right"
             >
-              {collapsed ? (
-                <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={handleHeaderToggle}
+                aria-label={collapsed ? "Pin sidebar open" : "Collapse sidebar"}
+                className="mr-3 flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-ink-muted transition-colors duration-100 hover:bg-elevated hover:text-ink"
+              >
+                {collapsed ? (
+                  <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+                )}
+              </button>
+            </Tooltip>
           )}
 
           {isMobileDrawer && (
@@ -216,7 +220,6 @@ export function CollapsibleSidebar({
                           <li key={item.to}>
                             <Link
                               to={item.to}
-                              title={isCompact ? item.label : undefined}
                               aria-label={isCompact ? item.label : undefined}
                               onClick={(event) =>
                                 handleSidebarLinkClick(event, item.to, isMobileDrawer)
@@ -230,24 +233,24 @@ export function CollapsibleSidebar({
                                     {isCompact && (
                                       <span
                                         aria-hidden="true"
-                                        className="absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-md border border-active-nav-border bg-active-nav"
+                                        className="absolute left-1/2 top-1/2 h-9 w-9 -translate-x-1/2 -translate-y-1/2 rounded-md bg-[#216CFD]/14"
                                       />
                                     )}
                                     <Icon
-                                      className="relative z-10 h-4 w-4 shrink-0 text-primary"
-                                      strokeWidth={1.5}
+                                      className="relative z-10 h-4 w-4 shrink-0 text-[#216CFD] drop-shadow-[0_0_8px_rgba(33,108,253,0.45)]"
+                                      strokeWidth={1.65}
                                       aria-hidden="true"
                                     />
                                   </span>
 
                                   {!isCompact && (
-                                    <span className="flex h-9 flex-1 min-w-0 items-center truncate rounded-l-md rounded-r-none border-y border-l border-r-0 border-outline bg-active-nav px-4 text-[13px] font-medium text-white">
+                                    <span className="flex h-9 flex-1 min-w-0 items-center truncate rounded-l-md rounded-r-none bg-[#216CFD]/14 px-4 text-[13px] font-medium text-white">
                                       {item.label}
                                     </span>
                                   )}
                                 </span>
                               ) : (
-                                <span className="flex h-9 w-full items-center gap-3 pl-5.5 pr-4 text-[#8A94A6] transition-colors duration-100 group-hover:bg-elevated group-hover:text-white">
+                                <span className="flex h-9 w-full items-center gap-3 pl-5.5 pr-4 text-[#8A94A6] transition-colors duration-100 group-hover:bg-[#171B28] group-hover:text-white">
                                   <span className="flex h-5 w-5 shrink-0 items-center justify-center">
                                     <Icon
                                       className="h-4 w-4 shrink-0"
@@ -285,14 +288,7 @@ export function CollapsibleSidebar({
               </span>
             </div>
           ) : (
-            <div
-              className="flex w-full justify-center"
-              title={
-                import.meta.env.VITE_USE_MOCKS === "true"
-                  ? "Mock mode active"
-                  : "Live API connected"
-              }
-            >
+            <div className="flex w-full justify-center">
               <span className="h-2 w-2 rounded-full bg-success" />
             </div>
           )}

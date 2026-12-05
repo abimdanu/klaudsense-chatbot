@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   FileText,
@@ -17,7 +16,10 @@ import {
 } from "lucide-react";
 import { Link } from "react-router-dom";
 import { RichSelect } from "../components/RichSelect";
+import { Tooltip } from "../components/Tooltip";
+import { FolderTreePicker } from "../components/knowledge/FolderTreePicker";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
+import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { SourceStatusDot } from "../components/ui/SourceStatusDot";
 import { api } from "../lib/api";
@@ -75,7 +77,6 @@ export function KnowledgePage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [busyId, setBusyId] = useState<string | null>(null);
   const [collapsedFolders, setCollapsedFolders] = useState<Record<string, boolean>>({});
   const hasLoadedOnce = useRef(false);
 
@@ -100,6 +101,19 @@ export function KnowledgePage() {
   const [moveDocFolderId, setMoveDocFolderId] = useState<string>("");
   const [moveDocSubmitting, setMoveDocSubmitting] = useState(false);
   const [moveDocError, setMoveDocError] = useState<string | null>(null);
+
+  const [deleteTarget, setDeleteTarget] = useState<
+    | { kind: "source"; source: KnowledgeSource }
+    | {
+        kind: "folder";
+        folder: KnowledgeFolder;
+        childFolderCount: number;
+        docCount: number;
+      }
+    | null
+  >(null);
+  const [deleteModalError, setDeleteModalError] = useState<string | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const loadKnowledge = useCallback(async (q?: string) => {
     setLoading(true);
@@ -365,20 +379,20 @@ export function KnowledgePage() {
     }
   }
 
-  async function handleDeleteFolder(folder: KnowledgeFolder) {
-    if (busyId) return;
-    setBusyId(folder.id);
-    setError(null);
-    try {
-      await api.deleteKnowledgeFolder(folder.id);
-      setFolders((prev) => prev.filter((item) => item.id !== folder.id));
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete knowledge folder."
-      );
-    } finally {
-      setBusyId(null);
-    }
+  function openDeleteFolderModal(node: FolderTreeNode) {
+    const descendantIds = getDescendantFolderIds(folders, node.folder.id);
+    setDeleteModalError(null);
+    setDeleteTarget({
+      kind: "folder",
+      folder: node.folder,
+      childFolderCount: Math.max(0, descendantIds.size - 1),
+      docCount: node.totalDocCount,
+    });
+  }
+
+  function openDeleteSourceModal(source: KnowledgeSource) {
+    setDeleteModalError(null);
+    setDeleteTarget({ kind: "source", source });
   }
 
   function openMoveSourceModal(source: KnowledgeSource) {
@@ -413,24 +427,41 @@ export function KnowledgePage() {
     }
   }
 
-  async function handleDeleteSource(id: string) {
-    if (busyId) return;
-    setBusyId(id);
-    setError(null);
+  async function handleConfirmDelete() {
+    if (!deleteTarget || isDeleting) return;
+    setIsDeleting(true);
+    setDeleteModalError(null);
     try {
-      await api.deleteKnowledge(id);
-      setSources((prev) => prev.filter((item) => item.id !== id));
+      if (deleteTarget.kind === "folder") {
+        await api.deleteKnowledgeFolder(deleteTarget.folder.id);
+        setFolders((prev) =>
+          prev.filter((item) => item.id !== deleteTarget.folder.id)
+        );
+      } else {
+        await api.deleteKnowledge(deleteTarget.source.id);
+        setSources((prev) =>
+          prev.filter((item) => item.id !== deleteTarget.source.id)
+        );
+      }
+      setDeleteTarget(null);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete knowledge source."
+      setDeleteModalError(
+        err instanceof Error
+          ? err.message
+          : deleteTarget.kind === "folder"
+            ? "Failed to delete knowledge folder."
+            : "Failed to delete knowledge source."
       );
     } finally {
-      setBusyId(null);
+      setIsDeleting(false);
     }
   }
 
   function renderSourceRow(source: KnowledgeSource, depth: number) {
-    const isBusy = busyId === source.id;
+    const isBusy =
+      isDeleting &&
+      deleteTarget?.kind === "source" &&
+      deleteTarget.source.id === source.id;
     const indentPx = 20 + depth * 20;
     const metaLabel = formatSourceMeta(source);
 
@@ -461,39 +492,41 @@ export function KnowledgePage() {
             <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
               {source.content_preview}
             </p>
-            <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums md:hidden">
+            <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums md:hidden">
               {metaLabel}
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-4">
-          <span className="hidden font-mono text-[11px] text-slate-500 tabular-nums md:inline">
+          <span className="hidden font-mono text-xs text-slate-400 tabular-nums md:inline">
             {metaLabel}
           </span>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openMoveSourceModal(source)}
-              disabled={isBusy}
-              aria-label={`Move ${source.title}`}
-              title="Move document"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink disabled:opacity-50"
-            >
-              <FolderInput className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            <Tooltip content="Move document" side="top">
+              <button
+                type="button"
+                onClick={() => openMoveSourceModal(source)}
+                disabled={isBusy}
+                aria-label={`Move ${source.title}`}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink disabled:opacity-50"
+              >
+                <FolderInput className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => void handleDeleteSource(source.id)}
-              disabled={isBusy}
-              aria-label={`Delete ${source.title}`}
-              title="Delete knowledge source"
-              className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-            >
-              <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            <Tooltip content="Delete document" side="top">
+              <button
+                type="button"
+                onClick={() => openDeleteSourceModal(source)}
+                disabled={isBusy}
+                aria-label={`Delete ${source.title}`}
+                className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+              >
+                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tooltip>
           </div>
         </div>
       </div>
@@ -502,7 +535,10 @@ export function KnowledgePage() {
 
   function renderFolderNode(node: FolderTreeNode): React.ReactNode {
     const isCollapsed = Boolean(collapsedFolders[node.folder.id]);
-    const isBusy = busyId === node.folder.id;
+    const isBusy =
+      isDeleting &&
+      deleteTarget?.kind === "folder" &&
+      deleteTarget.folder.id === node.folder.id;
     const indentPx = 20 + node.depth * 20;
 
     return (
@@ -512,18 +548,23 @@ export function KnowledgePage() {
           className="flex flex-wrap items-center justify-between gap-3 bg-surface/40 pr-5 py-3.5 transition-colors duration-100 hover:bg-elevated"
         >
           <div className="flex min-w-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => toggleFolderExpand(node.folder.id)}
-              aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.folder.name}`}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-card hover:text-ink"
+            <Tooltip
+              content={isCollapsed ? "Expand folder" : "Collapse folder"}
+              side="top"
             >
-              {isCollapsed ? (
-                <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
-              ) : (
-                <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} />
-              )}
-            </button>
+              <button
+                type="button"
+                onClick={() => toggleFolderExpand(node.folder.id)}
+                aria-label={`${isCollapsed ? "Expand" : "Collapse"} ${node.folder.name}`}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted hover:bg-card hover:text-ink"
+              >
+                {isCollapsed ? (
+                  <ChevronRight className="h-3.5 w-3.5" strokeWidth={1.5} />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" strokeWidth={1.5} />
+                )}
+              </button>
+            </Tooltip>
 
             <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-active-nav-border bg-active-nav text-primary">
               {isCollapsed ? (
@@ -543,58 +584,63 @@ export function KnowledgePage() {
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => openCreateFolderModal(node.folder.id)}
-              title="New subfolder"
-              aria-label={`New subfolder inside ${node.folder.name}`}
-              className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-            >
-              <FolderPlus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-              Sub
-            </button>
+            <Tooltip content="New subfolder" side="top">
+              <button
+                type="button"
+                onClick={() => openCreateFolderModal(node.folder.id)}
+                aria-label={`New subfolder inside ${node.folder.name}`}
+                className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+              >
+                <FolderPlus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                Sub
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => openAddModal(node.folder.id)}
-              title="Add document to folder"
-              aria-label={`Add document to ${node.folder.name}`}
-              className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-            >
-              <Plus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-              Doc
-            </button>
+            <Tooltip content="Add document to folder" side="top">
+              <button
+                type="button"
+                onClick={() => openAddModal(node.folder.id)}
+                aria-label={`Add document to ${node.folder.name}`}
+                className="inline-flex h-7 items-center gap-1 rounded border border-outline bg-card px-2 font-mono text-[11px] text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+              >
+                <Plus className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+                Doc
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => openRenameFolderModal(node.folder)}
-              title="Rename folder"
-              aria-label={`Rename ${node.folder.name}`}
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-            >
-              <Pencil className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            <Tooltip content="Rename folder" side="top">
+              <button
+                type="button"
+                onClick={() => openRenameFolderModal(node.folder)}
+                aria-label={`Rename ${node.folder.name}`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+              >
+                <Pencil className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => openMoveFolderModal(node.folder)}
-              title="Move folder"
-              aria-label={`Move ${node.folder.name}`}
-              className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-            >
-              <FolderInput className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            <Tooltip content="Move folder" side="top">
+              <button
+                type="button"
+                onClick={() => openMoveFolderModal(node.folder)}
+                aria-label={`Move ${node.folder.name}`}
+                className="inline-flex h-7 w-7 items-center justify-center rounded border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+              >
+                <FolderInput className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tooltip>
 
-            <button
-              type="button"
-              onClick={() => void handleDeleteFolder(node.folder)}
-              disabled={isBusy}
-              title="Delete empty folder"
-              aria-label={`Delete folder ${node.folder.name}`}
-              className={`inline-flex h-7 w-7 items-center justify-center rounded border ${DELETE_ICON_BTN_CLASS}`}
-            >
-              <Trash2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
-            </button>
+            <Tooltip content="Delete folder" side="top">
+              <button
+                type="button"
+                onClick={() => openDeleteFolderModal(node)}
+                disabled={isBusy}
+                aria-label={`Delete folder ${node.folder.name}`}
+                className={`inline-flex h-7 w-7 items-center justify-center rounded border ${DELETE_ICON_BTN_CLASS}`}
+              >
+                <Trash2 className="h-3 w-3" strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </Tooltip>
           </div>
         </div>
 
@@ -630,7 +676,7 @@ export function KnowledgePage() {
             <button
               type="button"
               onClick={() => openCreateFolderModal("")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
             >
               <FolderPlus className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
               New folder
@@ -639,13 +685,47 @@ export function KnowledgePage() {
             <button
               type="button"
               onClick={() => openAddModal("")}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover"
+              className="btn-brand inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-all duration-100"
             >
               <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               Add knowledge
             </button>
           </div>
         </div>
+
+        <section
+          aria-label="Knowledge summary"
+          className="grid grid-cols-1 divide-y divide-outline rounded-lg border border-outline bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0"
+        >
+          <div className="px-5 py-4">
+            <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-ink-muted">
+              FOLDERS
+            </p>
+            <p className="mt-1.5 text-[28px] font-semibold leading-8.5 tracking-[-0.02em] text-ink tabular-nums">
+              {loading ? "--" : folders.length}
+            </p>
+          </div>
+
+          <div className="px-5 py-4">
+            <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-ink-muted">
+              SOURCES
+            </p>
+            <p className="mt-1.5 text-[28px] font-semibold leading-8.5 tracking-[-0.02em] text-ink tabular-nums">
+              {loading ? "--" : sources.length}
+            </p>
+          </div>
+
+          <div className="px-5 py-4">
+            <p className="font-mono text-[11px] font-medium tracking-[0.08em] uppercase text-ink-muted">
+              TOTAL CHUNKS
+            </p>
+            <p className="mt-1.5 text-[28px] font-semibold leading-8.5 tracking-[-0.02em] text-ink tabular-nums">
+              {loading
+                ? "--"
+                : sources.reduce((sum, item) => sum + (item.chunk_count ?? 0), 0)}
+            </p>
+          </div>
+        </section>
 
         <div>
           <label htmlFor="knowledge-search" className="sr-only">
@@ -734,7 +814,7 @@ export function KnowledgePage() {
               <button
                 type="button"
                 onClick={() => openAddModal("")}
-                className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover"
+                className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium transition-all duration-100"
               >
                 Add knowledge
               </button>
@@ -938,14 +1018,14 @@ export function KnowledgePage() {
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3650]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting}
-                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+                  className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium disabled:opacity-60"
                 >
                   {submitting ? "Indexing..." : "Add source"}
                 </button>
@@ -1020,7 +1100,7 @@ export function KnowledgePage() {
                 </div>
               )}
 
-              {folderModalMode !== "rename" && (
+              {folderModalMode === "create" && (
                 <div>
                   <label
                     htmlFor="folder-parent-select"
@@ -1039,15 +1119,31 @@ export function KnowledgePage() {
                         label: "Root (No folder)",
                         sublabel: "Top level",
                       },
-                      ...folderOptions
-                        .filter((opt) => !blockedMoveParents.has(opt.id))
-                        .map((opt) => ({
-                          value: opt.id,
-                          label: opt.name,
-                          sublabel: `${opt.label} · ${opt.id}`,
-                        })),
+                      ...folderOptions.map((opt) => ({
+                        value: opt.id,
+                        label: opt.name,
+                        sublabel: `${opt.label} · ${opt.id}`,
+                      })),
                     ]}
                     className="mt-1.5"
+                  />
+                </div>
+              )}
+
+              {folderModalMode === "move" && activeFolder && (
+                <div>
+                  <p className="mb-2 text-[13px] font-medium text-ink">
+                    Select destination folder
+                  </p>
+                  <FolderTreePicker
+                    key={activeFolder.id}
+                    folders={folders}
+                    selectedFolderId={folderParentInput}
+                    currentFolderId={activeFolder.parent_id}
+                    blockedFolderIds={blockedMoveParents}
+                    rootLabel="Root (No folder)"
+                    ariaLabel="Destination parent folder"
+                    onSelect={setFolderParentInput}
                   />
                 </div>
               )}
@@ -1062,14 +1158,19 @@ export function KnowledgePage() {
                 <button
                   type="button"
                   onClick={() => setFolderModalOpen(false)}
-                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3650]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={folderSubmitting}
-                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+                  disabled={
+                    folderSubmitting ||
+                    (folderModalMode === "move" &&
+                      activeFolder !== null &&
+                      folderParentInput === (activeFolder.parent_id ?? ""))
+                  }
+                  className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium disabled:opacity-60"
                 >
                   {folderSubmitting
                     ? "Saving..."
@@ -1131,66 +1232,15 @@ export function KnowledgePage() {
                   Select destination folder
                 </p>
 
-                <div
-                  role="radiogroup"
-                  aria-label="Destination folder"
-                  className="max-h-64 overflow-y-auto rounded-md border border-outline bg-surface divide-y divide-outline"
-                >
-                  {[
-                    { id: "", label: "Root (No folder)", isRoot: true },
-                    ...folderOptions.map((opt) => ({
-                      id: opt.id,
-                      label: opt.label,
-                      isRoot: false,
-                    })),
-                  ].map((option) => {
-                    const isCurrent = (moveDocTarget.folder_id ?? "") === option.id;
-                    const isSelected = moveDocFolderId === option.id;
-
-                    return (
-                      <button
-                        key={option.id || "__root__"}
-                        type="button"
-                        role="radio"
-                        aria-checked={isSelected}
-                        onClick={() => setMoveDocFolderId(option.id)}
-                        className={`flex w-full items-center justify-between gap-3 px-3.5 py-2.5 text-left text-[13px] transition-colors duration-100 ${
-                          isSelected
-                            ? "bg-active-nav text-ink"
-                            : "text-ink-muted hover:bg-elevated hover:text-ink"
-                        }`}
-                      >
-                        <span className="flex min-w-0 items-center gap-2.5">
-                          <Folder
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              isSelected ? "text-primary" : "text-ink-muted"
-                            }`}
-                            strokeWidth={1.5}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate font-medium">
-                            {option.label}
-                          </span>
-                        </span>
-
-                        <span className="flex shrink-0 items-center gap-2">
-                          {isCurrent && (
-                            <span className="rounded-sm border border-outline bg-card px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-                              CURRENT
-                            </span>
-                          )}
-                          {isSelected && (
-                            <Check
-                              className="h-3.5 w-3.5 text-primary"
-                              strokeWidth={2}
-                              aria-hidden="true"
-                            />
-                          )}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
+                <FolderTreePicker
+                  key={moveDocTarget.id}
+                  folders={folders}
+                  selectedFolderId={moveDocFolderId}
+                  currentFolderId={moveDocTarget.folder_id}
+                  rootLabel="Root (No folder)"
+                  ariaLabel="Destination folder"
+                  onSelect={setMoveDocFolderId}
+                />
               </div>
 
               {moveDocError && (
@@ -1203,7 +1253,7 @@ export function KnowledgePage() {
                 <button
                   type="button"
                   onClick={() => setMoveDocTarget(null)}
-                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3650]"
                 >
                   Cancel
                 </button>
@@ -1213,7 +1263,7 @@ export function KnowledgePage() {
                     moveDocSubmitting ||
                     moveDocFolderId === (moveDocTarget.folder_id ?? "")
                   }
-                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+                  className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium disabled:opacity-60"
                 >
                   {moveDocSubmitting ? "Moving..." : "Move"}
                 </button>
@@ -1222,6 +1272,36 @@ export function KnowledgePage() {
           </div>
         </div>
       )}
+      <DeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        title={
+          deleteTarget?.kind === "folder" ? "Delete folder" : "Delete document"
+        }
+        targetName={
+          deleteTarget?.kind === "folder"
+            ? deleteTarget.folder.name
+            : (deleteTarget?.source.title ?? "")
+        }
+        description={
+          deleteTarget?.kind === "folder"
+            ? deleteTarget.childFolderCount > 0 || deleteTarget.docCount > 0
+              ? `This folder currently contains ${deleteTarget.childFolderCount} ${deleteTarget.childFolderCount === 1 ? "nested subfolder" : "nested subfolders"} and ${deleteTarget.docCount} ${deleteTarget.docCount === 1 ? "document" : "documents"}. Empty it before deleting or confirm to check.`
+              : "Deleting this empty folder removes it permanently from your workspace library."
+            : "Deleting this knowledge source permanently removes its indexed chunks and detaches it from all agents."
+        }
+        confirmLabel={
+          deleteTarget?.kind === "folder" ? "Delete folder" : "Delete document"
+        }
+        isDeleting={isDeleting}
+        error={deleteModalError}
+        onCancel={() => {
+          if (!isDeleting) {
+            setDeleteTarget(null);
+            setDeleteModalError(null);
+          }
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

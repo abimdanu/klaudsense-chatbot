@@ -17,7 +17,7 @@ export function AgentCard({ agent }: AgentCardProps) {
   return (
     <Link
       to={`/agents/${agent.id}`}
-      className="group flex flex-col justify-between rounded-lg border border-outline bg-card p-4 transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+      className="group flex flex-col justify-between rounded-lg border border-outline bg-card p-4 transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
     >
       <div>
         <div className="flex items-start justify-between gap-3">
@@ -33,14 +33,14 @@ export function AgentCard({ agent }: AgentCardProps) {
               <h2 className="truncate text-base font-semibold leading-5.5 tracking-[-0.015em] text-ink group-hover:text-white">
                 {agent.name}
               </h2>
-              <p className="mt-0.5 truncate font-mono text-[11px] font-medium leading-4 tracking-[0.04em] text-ink-muted">
+              <p className="mt-0.5 truncate font-mono text-xs font-medium uppercase leading-4 tracking-wider text-slate-400">
                 {formatModelId(agent.default_model_id)}
               </p>
             </div>
           </div>
 
           {agent.behaviors.strict_rag_grounding && (
-            <span className="inline-flex shrink-0 items-center gap-1.5 rounded-sm border border-outline bg-sidebar px-2 py-0.5 font-mono text-[10px] font-medium tracking-wider text-[#C4B5FD]">
+            <span className="inline-flex shrink-0 items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-[#C4B5FD]">
               <span className="h-1.5 w-1.5 rounded-full bg-secondary" aria-hidden="true" />
               GROUNDED
             </span>

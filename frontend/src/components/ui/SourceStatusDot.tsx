@@ -1,4 +1,5 @@
 import type { KnowledgeStatus } from "../../types/kaio";
+import { Tooltip } from "../Tooltip";
 
 interface SourceStatusDotProps {
   status: KnowledgeStatus;
@@ -31,18 +32,14 @@ export function SourceStatusDot({ status, errorMessage }: SourceStatusDotProps) 
   const { dotClass, tooltip } = resolveStatusConfig(status, errorMessage);
 
   return (
-    <span
-      role="img"
-      aria-label={`Status: ${tooltip}`}
-      className="relative group/status inline-flex shrink-0 items-center"
-    >
-      <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
+    <Tooltip content={tooltip} side="top">
       <span
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-full left-1/2 z-30 mb-1.5 -translate-x-1/2 whitespace-nowrap rounded-md border border-slate-800 bg-slate-950 px-2 py-1 font-mono text-[11px] text-slate-200 opacity-0 shadow-lg transition-opacity duration-150 group-hover/status:opacity-100"
+        role="img"
+        aria-label={`Status: ${tooltip}`}
+        className="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full"
       >
-        {tooltip}
+        <span className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`} />
       </span>
-    </span>
+    </Tooltip>
   );
 }

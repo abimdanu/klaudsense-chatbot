@@ -316,9 +316,9 @@ export function SkillDetailPage() {
                   type="button"
                   onClick={() => void handleSave()}
                   disabled={saveDisabled}
-                  className={`inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-colors duration-100 ${
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-all duration-100 ${
                     hasUnsavedChanges
-                      ? "bg-primary text-white hover:bg-primary-hover"
+                      ? "btn-brand"
                       : "border border-outline bg-card text-ink-muted opacity-55 cursor-not-allowed"
                   }`}
                 >

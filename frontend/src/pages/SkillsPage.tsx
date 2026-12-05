@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Bot, Plus, Search, Trash2, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
+import { Tooltip } from "../components/Tooltip";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
+import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { api } from "../lib/api";
 import type { Skill } from "../types/kaio";
@@ -35,6 +37,7 @@ export function SkillsPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Skill | null>(null);
   const hasLoadedOnce = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -188,16 +191,19 @@ export function SkillsPage() {
     }
   }
 
-  async function handleDelete(id: string) {
-    if (deletingId) return;
-    setDeletingId(id);
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deletingId) return;
+    const targetId = deleteTarget.id;
+    setDeletingId(targetId);
     setError(null);
     try {
-      await api.deleteSkill(id);
-      setAllSkills((prev) => prev.filter((item) => item.id !== id));
-      setSkills((prev) => prev.filter((item) => item.id !== id));
+      await api.deleteSkill(targetId);
+      setAllSkills((prev) => prev.filter((item) => item.id !== targetId));
+      setSkills((prev) => prev.filter((item) => item.id !== targetId));
+      setDeleteTarget(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete skill.");
+      setDeleteTarget(null);
     } finally {
       setDeletingId(null);
     }
@@ -219,7 +225,7 @@ export function SkillsPage() {
           <button
             type="button"
             onClick={openCreateModal}
-            className="inline-flex h-9 items-center gap-1.5 self-start rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover sm:self-auto"
+            className="btn-brand inline-flex h-9 items-center gap-1.5 self-start rounded-md px-3.5 text-[13px] font-medium transition-all duration-100 sm:self-auto"
           >
             <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             Add skill
@@ -316,7 +322,7 @@ export function SkillsPage() {
               <button
                 type="button"
                 onClick={openCreateModal}
-                className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover"
+                className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium transition-all duration-100"
               >
                 Add skill
               </button>
@@ -330,7 +336,7 @@ export function SkillsPage() {
               <article
                 key={skill.id}
                 onClick={() => navigate(`/skills/${skill.id}`)}
-                className="group flex h-full cursor-pointer flex-col rounded-lg border border-outline bg-card transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+                className="group flex h-full cursor-pointer flex-col rounded-lg border border-outline bg-card transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
               >
                 <div className="flex items-start justify-between gap-3 px-4 pt-4 pb-3">
                   <div className="flex min-w-0 flex-col gap-1">
@@ -346,23 +352,24 @@ export function SkillsPage() {
                     </span>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation();
-                      void handleDelete(skill.id);
-                    }}
-                    disabled={deletingId === skill.id}
-                    aria-label={`Delete ${skill.name}`}
-                    title="Delete skill"
-                    className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-                  >
-                    <Trash2
-                      className="h-3.5 w-3.5"
-                      strokeWidth={1.5}
-                      aria-hidden="true"
-                    />
-                  </button>
+                  <Tooltip content="Delete skill" side="top">
+                    <button
+                      type="button"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setDeleteTarget(skill);
+                      }}
+                      disabled={deletingId === skill.id}
+                      aria-label={`Delete ${skill.name}`}
+                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+                    >
+                      <Trash2
+                        className="h-3.5 w-3.5"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  </Tooltip>
                 </div>
 
                 <div className="flex-1 border-y border-slate-800/80 px-4 py-3">
@@ -526,14 +533,14 @@ export function SkillsPage() {
                 <button
                   type="button"
                   onClick={() => setModalOpen(false)}
-                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+                  className="h-9 rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3650]"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
                   disabled={submitting || isDuplicateSlug || !normalizedSlug}
-                  className="h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white hover:bg-primary-hover disabled:opacity-50"
+                  className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium disabled:opacity-50"
                 >
                   {submitting ? "Saving..." : "Create skill"}
                 </button>
@@ -542,6 +549,18 @@ export function SkillsPage() {
           </div>
         </div>
       )}
+      <DeleteConfirmModal
+        open={Boolean(deleteTarget)}
+        title="Delete skill"
+        targetName={deleteTarget?.name ?? ""}
+        description="Deleting this skill permanently removes it and unlinks it from all agents."
+        confirmLabel="Delete skill"
+        isDeleting={Boolean(deletingId)}
+        onCancel={() => {
+          if (!deletingId) setDeleteTarget(null);
+        }}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 }

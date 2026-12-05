@@ -3,6 +3,7 @@ import { X } from "lucide-react";
 import { EmptyState } from "../components/ui/EmptyState";
 import { MarkdownMessage } from "../components/ui/MarkdownMessage";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/SegmentedControl";
+import { Tooltip } from "../components/Tooltip";
 import { api } from "../lib/api";
 import type { Conversation, Message } from "../types/kaio";
 import {
@@ -58,10 +59,8 @@ function ChannelBadge({ channel }: { channel: Conversation["channel"] }) {
   const isSandbox = channel === "sandbox";
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.05em] ${
-        isSandbox
-          ? "border-outline bg-surface text-[#C4B5FD]"
-          : "border-active-nav-border bg-active-nav text-ink"
+      className={`inline-flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider ${
+        isSandbox ? "text-[#C4B5FD]" : "text-slate-300"
       }`}
     >
       <span
@@ -280,15 +279,16 @@ export function ConversationsPage() {
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setSelectedId(null)}
-                aria-label="Close transcript"
-                title="Close transcript"
-                className="flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3648] hover:text-ink"
-              >
-                <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-              </button>
+              <Tooltip content="Close transcript" side="left">
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(null)}
+                  aria-label="Close transcript"
+                  className="flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+                >
+                  <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              </Tooltip>
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
@@ -325,13 +325,14 @@ export function ConversationsPage() {
                         >
                           <div className="mb-1.5 flex items-center justify-between gap-4 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
                             <span>{isUser ? "VISITOR" : "ASSISTANT"}</span>
-                            <time
-                              dateTime={message.created_at}
-                              title={formatDateTime(message.created_at)}
-                              className="whitespace-nowrap tabular-nums"
-                            >
-                              {formatLocalTime(message.created_at)}
-                            </time>
+                            <Tooltip content={formatDateTime(message.created_at)} side="top">
+                              <time
+                                dateTime={message.created_at}
+                                className="whitespace-nowrap tabular-nums"
+                              >
+                                {formatLocalTime(message.created_at)}
+                              </time>
+                            </Tooltip>
                           </div>
 
                           {isUser ? (
@@ -352,7 +353,7 @@ export function ConversationsPage() {
                               </p>
                               <div className="flex items-center justify-between gap-3">
                                 {message.model_used && (
-                                  <span className="min-w-0 truncate">
+                                  <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
                                     {formatModelId(message.model_used)}
                                   </span>
                                 )}

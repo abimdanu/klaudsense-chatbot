@@ -106,14 +106,14 @@ export function KnowledgeTab({
             <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
               {source.content_preview}
             </p>
-            <p className="mt-1 font-mono text-[11px] text-slate-500 tabular-nums md:hidden">
+            <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums md:hidden">
               {metaLabel}
             </p>
           </div>
         </div>
 
         <div className="flex shrink-0 items-center gap-4">
-          <span className="hidden font-mono text-[11px] text-slate-500 tabular-nums md:inline">
+          <span className="hidden font-mono text-xs text-slate-400 tabular-nums md:inline">
             {metaLabel}
           </span>
           <ToggleSwitch

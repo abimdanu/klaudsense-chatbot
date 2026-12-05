@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Globe, MessageCircle, Share2 } from "lucide-react";
 import { RichSelect } from "../components/RichSelect";
+import { Tooltip } from "../components/Tooltip";
 import { api } from "../lib/api";
 import type { Agent } from "../types/kaio";
 
@@ -110,7 +111,7 @@ export function ChannelsPage() {
                 </div>
               </div>
 
-              <span className="inline-flex items-center gap-1.5 self-start rounded-sm border border-outline bg-surface px-2.5 py-1 font-mono text-[11px] font-medium uppercase text-success sm:self-auto">
+              <span className="inline-flex items-center gap-1.5 self-start font-mono text-[11px] font-medium uppercase tracking-wider text-success sm:self-auto">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
                 ACTIVE
               </span>
@@ -154,31 +155,36 @@ export function ChannelsPage() {
                   <span className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
                     EMBED SNIPPET
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySnippet()}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-md border border-outline bg-surface px-3 text-xs font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+                  <Tooltip
+                    content={copied ? "Copied to clipboard" : "Copy embed snippet"}
+                    side="top"
                   >
-                    {copied ? (
-                      <>
-                        <Check
-                          className="h-3.5 w-3.5 text-success"
-                          strokeWidth={1.75}
-                          aria-hidden="true"
-                        />
-                        Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy
-                          className="h-3.5 w-3.5 text-ink-muted"
-                          strokeWidth={1.5}
-                          aria-hidden="true"
-                        />
-                        Copy snippet
-                      </>
-                    )}
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleCopySnippet()}
+                      className="inline-flex h-8 items-center gap-1.5 rounded-md border border-outline bg-surface px-3 text-xs font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
+                    >
+                      {copied ? (
+                        <>
+                          <Check
+                            className="h-3.5 w-3.5 text-success"
+                            strokeWidth={1.75}
+                            aria-hidden="true"
+                          />
+                          Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy
+                            className="h-3.5 w-3.5 text-ink-muted"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                          Copy snippet
+                        </>
+                      )}
+                    </button>
+                  </Tooltip>
                 </div>
 
                 <pre className="mt-2 overflow-x-auto rounded-md border border-outline bg-surface p-4 font-mono text-xs leading-5 text-ink">
@@ -209,7 +215,7 @@ export function ChannelsPage() {
               </div>
             </div>
 
-            <span className="shrink-0 rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+            <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
               PHASE 2
             </span>
           </section>
@@ -233,7 +239,7 @@ export function ChannelsPage() {
               </div>
             </div>
 
-            <span className="shrink-0 rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-[0.06em] text-ink-muted">
+            <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
               PHASE 2
             </span>
           </section>

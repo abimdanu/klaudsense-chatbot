@@ -171,7 +171,7 @@ export function AgentsListPage() {
               type="button"
               onClick={() => void loadData(true, trimmedQuery)}
               disabled={loading || refreshing}
-              className="inline-flex h-9 items-center gap-2 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated disabled:opacity-60"
+              className="inline-flex h-9 items-center gap-2 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated disabled:opacity-60"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 text-ink-muted ${refreshing ? "animate-spin" : ""}`}
@@ -185,7 +185,7 @@ export function AgentsListPage() {
               type="button"
               onClick={() => void handleAddAgent()}
               disabled={creating}
-              className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3.5 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover disabled:opacity-60"
+              className="btn-brand inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-all duration-100 disabled:opacity-60"
             >
               <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
               {creating ? "Creating..." : "Add agent"}
@@ -288,7 +288,7 @@ export function AgentsListPage() {
             <button
               type="button"
               onClick={() => void loadData(false)}
-              className="inline-flex h-9 shrink-0 items-center rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3648]"
+              className="inline-flex h-9 shrink-0 items-center rounded-md border border-outline bg-elevated px-3.5 text-[13px] font-medium text-ink hover:border-[#2E3650]"
             >
               Retry
             </button>
@@ -328,7 +328,7 @@ export function AgentsListPage() {
             <button
               type="button"
               onClick={() => setSearchQuery("")}
-              className="mt-4 h-9 rounded-md border border-outline bg-card px-4 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+              className="mt-4 h-9 rounded-md border border-outline bg-card px-4 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
             >
               Clear filter
             </button>
@@ -348,7 +348,7 @@ export function AgentsListPage() {
               type="button"
               onClick={() => void handleAddAgent()}
               disabled={creating}
-              className="mt-4 h-9 rounded-md bg-primary px-4 text-[13px] font-medium text-white transition-colors duration-100 hover:bg-primary-hover disabled:opacity-60"
+              className="btn-brand mt-4 h-9 rounded-md px-4 text-[13px] font-medium transition-all duration-100 disabled:opacity-60"
             >
               Add agent
             </button>

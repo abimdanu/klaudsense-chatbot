@@ -79,7 +79,7 @@ export function ConfirmUnsavedModal({
               type="button"
               onClick={onCancel}
               disabled={saving}
-              className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink hover:border-[#2E3648] disabled:opacity-60"
+              className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink hover:border-[#2E3650] disabled:opacity-60"
             >
               Stay
             </button>
@@ -95,7 +95,7 @@ export function ConfirmUnsavedModal({
               type="button"
               onClick={onSaveAndContinue}
               disabled={saving}
-              className="h-8 rounded-md bg-primary px-3.5 text-xs font-medium text-white hover:bg-primary-hover disabled:opacity-60"
+              className="btn-brand h-8 rounded-md px-3.5 text-xs font-medium disabled:opacity-60"
             >
               {saving ? "Saving..." : "Save & leave"}
             </button>

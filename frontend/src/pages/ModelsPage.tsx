@@ -121,15 +121,15 @@ export function ModelsPage() {
                       </td>
 
                       <td className="px-4 py-4">
-                        <span className="rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[11px] uppercase text-ink-muted">
+                        <span className="font-mono text-xs uppercase tracking-wider text-slate-400">
                           {PROVIDER_LABELS[model.provider]}
                         </span>
                       </td>
 
                       <td className="px-4 py-4">
                         <span
-                          className={`inline-flex items-center gap-1.5 rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[11px] uppercase ${
-                            connected ? "text-success" : "text-ink-muted"
+                          className={`inline-flex items-center gap-1.5 font-mono text-xs uppercase tracking-wider ${
+                            connected ? "text-success" : "text-slate-400"
                           }`}
                         >
                           <span

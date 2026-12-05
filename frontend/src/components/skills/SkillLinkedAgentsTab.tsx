@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ArrowUpRight, Cpu, Plus } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Agent } from "../../types/kaio";
+import { formatModelId } from "../../utils/format";
 import { RichSelect } from "../RichSelect";
 
 interface SkillLinkedAgentsTabProps {
@@ -76,7 +77,7 @@ export function SkillLinkedAgentsTab({
               type="button"
               onClick={() => void handleLinkSelected()}
               disabled={!effectiveSelectedId || togglingAgentId !== null}
-              className="inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg bg-primary px-3.5 text-[13px] font-medium text-white transition-colors hover:bg-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+              className="btn-brand inline-flex h-10 shrink-0 items-center gap-1.5 rounded-lg px-3.5 text-[13px] font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
               {togglingAgentId && togglingAgentId === effectiveSelectedId
@@ -106,7 +107,7 @@ export function SkillLinkedAgentsTab({
           <button
             type="button"
             onClick={onRetry}
-            className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink hover:border-[#2E3648]"
+            className="h-8 rounded-md border border-outline bg-elevated px-3 text-xs font-medium text-ink hover:border-[#2E3650]"
           >
             Retry
           </button>
@@ -148,8 +149,8 @@ export function SkillLinkedAgentsTab({
                   <p className="mt-0.5 truncate text-xs text-ink-muted">
                     {agent.description || "No description provided."}
                   </p>
-                  <p className="mt-1 truncate font-mono text-[11px] text-slate-400">
-                    {agent.default_model_id}
+                  <p className="mt-1 truncate font-mono text-xs uppercase tracking-wider text-slate-400">
+                    {formatModelId(agent.default_model_id)}
                   </p>
                 </div>
               </div>
@@ -158,7 +159,7 @@ export function SkillLinkedAgentsTab({
                 <Link
                   to={`/agents/${agent.id}?tab=skills`}
                   onClick={(event) => onOpenAgent(event, agent.id)}
-                  className="inline-flex h-8 items-center gap-1 rounded-md border border-outline bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-[#2E3648] hover:bg-elevated"
+                  className="inline-flex h-8 items-center gap-1 rounded-md border border-outline bg-surface px-2.5 text-xs font-medium text-ink transition-colors hover:border-[#2E3650] hover:bg-elevated"
                 >
                   Open agent
                   <ArrowUpRight

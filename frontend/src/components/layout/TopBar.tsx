@@ -1,5 +1,6 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 import { ChevronDown, Menu, PanelLeftOpen } from "lucide-react";
+import { Tooltip } from "../Tooltip";
 
 interface TopBarProps {
   sectionLabel: string;
@@ -143,15 +144,16 @@ export function TopBar({
         </button>
 
         {collapsed && (
-          <button
-            type="button"
-            onClick={onExpandDesktopSidebar}
-            aria-label="Expand sidebar"
-            title="Expand sidebar"
-            className="hidden md:flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:bg-elevated hover:text-ink"
-          >
-            <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
-          </button>
+          <Tooltip content="Expand sidebar" side="bottom">
+            <button
+              type="button"
+              onClick={onExpandDesktopSidebar}
+              aria-label="Expand sidebar"
+              className="hidden md:flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:bg-elevated hover:text-ink"
+            >
+              <PanelLeftOpen className="h-4 w-4" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </Tooltip>
         )}
 
         <nav
@@ -180,14 +182,14 @@ export function TopBar({
           onClick={() => setMenuOpen((prev) => !prev)}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          className="flex h-8 items-center gap-2 rounded-md border border-outline bg-card px-2.5 transition-colors duration-100 hover:border-[#2E3648] hover:bg-elevated"
+          className="flex h-8 items-center gap-2 rounded-md border border-[#23293D] bg-[#11141E] px-2.5 text-slate-200 transition-colors duration-100 hover:border-[#2E3650] hover:bg-[#171B28]"
         >
-          <span className="h-1.5 w-1.5 rounded-full bg-success" aria-hidden="true" />
-          <span className="text-xs font-medium text-ink whitespace-nowrap">
+          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+          <span className="text-xs font-medium text-slate-200 whitespace-nowrap">
             Klaudsense Admin
           </span>
           <ChevronDown
-            className="h-3.5 w-3.5 text-ink-muted"
+            className="h-3.5 w-3.5 text-slate-400"
             strokeWidth={1.5}
             aria-hidden="true"
           />

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
+import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { api } from "../lib/api";
 import type { KnowledgeFolder, KnowledgeSourceDetail } from "../types/kaio";
 import { formatDateTime } from "../utils/format";
@@ -41,6 +42,7 @@ export function KnowledgeDetailPage() {
   const [folders, setFolders] = useState<KnowledgeFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [deleting, setDeleting] = useState(false);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const loadDetail = useCallback(async () => {
@@ -78,21 +80,20 @@ export function KnowledgeDetailPage() {
     return match ? match.label : detail.folder_id;
   }, [detail?.folder_id, folders]);
 
-  async function handleDelete() {
+  async function handleConfirmDelete() {
     if (!detail || deleting) return;
-    if (!window.confirm(`Delete "${detail.title}"? This cannot be undone.`)) {
-      return;
-    }
     setDeleting(true);
     setError(null);
     try {
       await api.deleteKnowledge(detail.id);
+      setDeleteModalOpen(false);
       navigate("/knowledge");
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to delete knowledge source."
       );
       setDeleting(false);
+      setDeleteModalOpen(false);
     }
   }
 
@@ -138,36 +139,39 @@ export function KnowledgeDetailPage() {
                   <h1 className="truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
                     {detail.title}
                   </h1>
-                  <span className="rounded-sm border border-outline bg-card px-2 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-                    {detail.source_type}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1.5 rounded-sm border border-outline bg-card px-2 py-0.5 font-mono text-[10px] uppercase ${
-                      detail.status === "ready"
-                        ? "text-success"
-                        : detail.status === "error" || detail.status === "failed"
-                          ? "text-red-300"
-                          : "text-amber-300"
-                    }`}
-                  >
+                  <span className="inline-flex items-center gap-2 font-mono text-xs uppercase tracking-wider text-slate-400">
+                    <span>{detail.source_type}</span>
+                    <span className="text-[#4B5565]" aria-hidden="true">
+                      ·
+                    </span>
                     <span
-                      className={`h-1.5 w-1.5 rounded-full ${
+                      className={`inline-flex items-center gap-1.5 ${
                         detail.status === "ready"
-                          ? "bg-success"
+                          ? "text-success"
                           : detail.status === "error" || detail.status === "failed"
-                            ? "bg-red-400"
-                            : "bg-amber-400"
+                            ? "text-red-300"
+                            : "text-amber-300"
                       }`}
-                      aria-hidden="true"
-                    />
-                    {detail.status}
+                    >
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          detail.status === "ready"
+                            ? "bg-success"
+                            : detail.status === "error" || detail.status === "failed"
+                              ? "bg-red-400"
+                              : "bg-amber-400"
+                        }`}
+                        aria-hidden="true"
+                      />
+                      {detail.status}
+                    </span>
                   </span>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={() => void handleDelete()}
+                onClick={() => setDeleteModalOpen(true)}
                 disabled={deleting}
                 className={`inline-flex h-9 shrink-0 items-center gap-1.5 self-start rounded-md border px-3 text-[13px] font-medium sm:self-auto ${DELETE_ICON_BTN_CLASS}`}
               >
@@ -217,7 +221,7 @@ export function KnowledgeDetailPage() {
                     />
                     {tab.label}
                     {tab.id === "chunks" && (
-                      <span className="rounded-sm border border-outline bg-surface px-1.5 py-0.5 font-mono text-[10px] text-ink-muted tabular-nums">
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                         {detail.chunks.length}
                       </span>
                     )}
@@ -334,17 +338,20 @@ export function KnowledgeDetailPage() {
                       className="rounded-lg border border-outline bg-card p-4 space-y-2.5"
                     >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-2">
-                          <span className="rounded-sm border border-active-nav-border bg-active-nav px-2 py-0.5 font-mono text-[11px] font-medium text-ink tabular-nums">
+                        <div className="flex items-center gap-2 font-mono text-xs tabular-nums">
+                          <span className="font-medium text-primary">
                             #{chunk.chunk_index}
                           </span>
-                          <span className="font-mono text-[11px] text-ink-muted">
+                          <span className="text-[#4B5565]" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="text-[11px] text-slate-400">
                             {chunk.id}
                           </span>
                         </div>
                         {chunk.token_count !== null &&
                           chunk.token_count !== undefined && (
-                            <span className="rounded-sm border border-outline bg-surface px-2 py-0.5 font-mono text-[10px] uppercase text-ink-muted tabular-nums">
+                            <span className="font-mono text-[11px] uppercase tracking-wider text-slate-400 tabular-nums">
                               {chunk.token_count} tokens
                             </span>
                           )}
@@ -361,6 +368,21 @@ export function KnowledgeDetailPage() {
           </>
         )}
       </div>
+
+      {detail && (
+        <DeleteConfirmModal
+          open={deleteModalOpen}
+          title="Delete document"
+          targetName={detail.title}
+          description="Deleting this knowledge source permanently removes its indexed chunks and detaches it from all agents."
+          confirmLabel="Delete document"
+          isDeleting={deleting}
+          onCancel={() => {
+            if (!deleting) setDeleteModalOpen(false);
+          }}
+          onConfirm={handleConfirmDelete}
+        />
+      )}
     </div>
   );
 }
