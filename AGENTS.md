@@ -5,17 +5,25 @@ Kaio is a multi-model, custom-built chatbot engine and platform for PT. Klaudsen
 Current milestone: **Monday MVP** (Admin Dashboard + Embeddable Website Chat Widget + Backend API).
 
 ## Required Reading (Read Before Editing Code)
-1. `docs/DESIGN.md` — Visual tokens, typography, surfaces, and anti-slop rules.
-2. `docs/PRD-MVP.md` — Locked feature scope, routes, and explicit Phase 2 exclusions.
+1. `DESIGN.md` — Visual tokens, midnight-obsidian palette, inline metadata rules, and interaction standards.
+2. `docs/PRD-MVP.md` — Locked feature scope, 6 routes, and explicit Phase 2 exclusions.
 3. `docs/DATA-CONTRACT.md` — Canonical TypeScript interfaces and REST API contracts.
 
-## Frontend Tech Stack
-- **Framework:** React + TypeScript (Vite)
-- **Routing:** `react-router-dom`
-- **Styling:** Tailwind CSS (dark-first, technical console aesthetic)
-- **Icons:** `lucide-react` (clean 1.5px stroke line icons only; never use generic sparkle/magic AI icons)
-- **State & Data:** Keep all data access behind `src/lib/api.ts`.
+## Active Cloud & Vector Stack
+- **AWS Region:** `ap-southeast-3` (Jakarta) via Bedrock `Converse` / `invoke_model` APIs.
+- **Default Chat LLM:** `bedrock/global.amazon.nova-2-lite-v1:0` (also supports Google Gemini and OpenAI).
+- **Embeddings:** `bedrock/global.cohere.embed-v4:0` (`1536` dimensions, asymmetric `search_document` on ingestion and `search_query` on retrieval) stored in PostgreSQL `pgvector` (`vector(1536)`).
 
+## Frontend Tech Stack & Conventions
+- **Framework:** React + TypeScript (Vite), `react-router-dom`, `react-markdown` + `remark-gfm`.
+- **Styling:** Tailwind CSS v4 (`#090B11` canvas, `#11141E` panels, `#171B28` hover/elevated, `1px` `#23293D` borders, `#216CFD`–`#6F34FD` `.btn-brand` primary CTAs).
+- **Icons:** `lucide-react` (clean 1.5px stroke line icons only; never use generic sparkle/magic AI icons).
+- **UI Consistency Rules:**
+  - Render non-interactive metadata (model IDs, counts, source types, timestamps, status labels) as borderless inline monospace text separated by middle dots (`·`)—never in bordered boxes or pills.
+  - Route every destructive action through `DeleteConfirmModal`; never use `window.confirm()`.
+  - Use the `0ms`-delay hover-only portal `<Tooltip>` on compact icon buttons (never native `title=` attributes, and never on sidebar nav links).
+  - Use `FolderTreePicker` for nested folder selection; render assistant replies in Test Sandbox/Conversations via `MarkdownMessage` with `created_at` timestamps.
+- **State & Data:** Keep all data access behind `src/lib/api.ts`.
 
 ## Directory Structure (`frontend/`)
 ```text
@@ -24,12 +32,15 @@ frontend/
 │   └── kaio-logomark.svg
 ├── src/
 │   ├── components/
-│   │   ├── layout/          # AppShell, CollapsibleSidebar, TopBar
+│   │   ├── Tooltip.tsx      # 0ms hover-only portal tooltip
 │   │   ├── agents/          # AgentCard, AgentOverviewTab, SystemPromptTab, KnowledgeTab, SkillsTab, McpTab, TestChatDrawer
-│   │   └── ui/              # Flat inputs, toggle switches, segmented buttons, hairline cards
-│   ├── pages/               # AgentsListPage, AgentDetailPage, KnowledgePage, SkillsPage, ModelsPage, ConversationsPage, ChannelsPage
+│   │   ├── knowledge/       # FolderTreePicker
+│   │   ├── layout/          # AppShell, CollapsibleSidebar, TopBar
+│   │   ├── skills/          # SkillLinkedAgentsTab
+│   │   └── ui/              # DeleteConfirmModal, ConfirmUnsavedModal, DangerZone, MarkdownMessage, ToggleSwitch, SegmentedControl, EmptyState, SourceStatusDot
+│   ├── pages/               # AgentsListPage, AgentDetailPage, KnowledgePage, KnowledgeDetailPage, SkillsPage, SkillDetailPage, ModelsPage, ConversationsPage, ChannelsPage
 │   ├── types/               # Exact mirrors of docs/DATA-CONTRACT.md
-│   ├── mocks/               # seed.ts (in-memory mock store for FE-01 to FE-03)
+│   ├── mocks/               # seed.ts (in-memory mock store for VITE_USE_MOCKS=true)
 │   └── lib/                 # api.ts (swappable mock/live HTTP client)
 ```
 

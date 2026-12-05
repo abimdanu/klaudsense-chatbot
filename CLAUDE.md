@@ -1,3 +1,12 @@
+# CLAUDE.md — Kaio (Klaudsense AI Studio)
+
+Read [AGENTS.md](AGENTS.md), [DESIGN.md](DESIGN.md), [docs/PRD-MVP.md](docs/PRD-MVP.md), [docs/DATA-CONTRACT.md](docs/DATA-CONTRACT.md), and [backend/AGENTS.md](backend/AGENTS.md) before editing code.
+
+## Core Architecture & Design Summary
+- **AWS Bedrock (`ap-southeast-3` Jakarta):** Default Chat LLM is `bedrock/global.amazon.nova-2-lite-v1:0` (Bedrock `Converse` API); embeddings use `bedrock/global.cohere.embed-v4:0` (`1536` dims, `search_document` for ingestion vs. `search_query` for retrieval) backed by PostgreSQL `pgvector` (`vector(1536)`).
+- **Theme & UI Rules:** `#090B11` canvas, `#11141E` sidebar/cards, `1px` `#23293D` structural borders (`#2E3650` hover), and `#216CFD`–`#6F34FD` gradient CTAs (`.btn-brand`). Render non-interactive metadata as borderless inline monospace text separated by middle dots (`·`)—never bordered pills/boxes. Route every delete action through `DeleteConfirmModal`, use hover-only `0ms` `<Tooltip>` on compact icon buttons (never on sidebar links or native `title=`), use `FolderTreePicker` for nested folder selection, and render assistant Markdown via `MarkdownMessage` (`react-markdown` + `remark-gfm`) with persisted `created_at` timestamps.
+- **Checks:** Backend `cd backend && alembic upgrade head && python -m compileall app && pytest`; Frontend `cd frontend && npx tsc --noEmit && npm run build`.
+
 <!-- antislop:start -->
 ## antislop
 For UI, copy, people, mobile layout, code comments, or a pixel clone from a reference, read these installed skill files directly (use these paths even if a same-named global skill exists):
