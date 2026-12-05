@@ -100,7 +100,7 @@ export function TopBar({
 
   const spotlightStyle: CSSProperties = {
     backgroundImage:
-      "radial-gradient(rgba(96, 165, 250, 0.58) 1px, transparent 1px)",
+      "radial-gradient(rgba(96, 165, 250, 0.72) 1px, transparent 1px)",
     backgroundSize: DOT_GRID_SIZE,
     backgroundPosition: DOT_GRID_POSITION,
     maskImage: SPOTLIGHT_MASK,
@@ -121,7 +121,7 @@ export function TopBar({
           className="absolute inset-0"
           style={{
             backgroundImage:
-              "radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px)",
+              "radial-gradient(rgba(255, 255, 255, 0.13) 1px, transparent 1px)",
             backgroundSize: DOT_GRID_SIZE,
             backgroundPosition: DOT_GRID_POSITION,
           }}
