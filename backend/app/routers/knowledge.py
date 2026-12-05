@@ -228,7 +228,7 @@ async def create_knowledge(
                 detail="No indexable text chunks produced",
             )
 
-        vectors = await embed_texts(chunks)
+        vectors = await embed_texts(chunks, input_type="search_document")
         chunk_rows = [
             KnowledgeChunkORM(
                 id=f"kc_{uuid4().hex[:12]}",

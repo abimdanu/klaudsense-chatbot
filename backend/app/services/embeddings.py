@@ -4,24 +4,21 @@ import json
 import logging
 import math
 import re
+from typing import Literal
 
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from google import genai
 from google.genai import types
 from openai import AsyncOpenAI
 
-from app.config import settings
+from app.config import is_configured_secret, settings
 
 logger = logging.getLogger(__name__)
 _FALLBACK_WARNED = False
 
-
-def _has_real_key(value: str) -> bool:
-    cleaned = value.strip()
-    if not cleaned:
-        return False
-    lowered = cleaned.lower()
-    return not any(token in lowered for token in ("placeholder", "changeme", "your-", "xxx"))
+EmbedInputType = Literal["search_document", "search_query"]
+_COHERE_BATCH_SIZE = 32
 
 
 def _sha256_fallback_vector(text: str, dim: int) -> list[float]:
@@ -35,7 +32,6 @@ def _sha256_fallback_vector(text: str, dim: int) -> list[float]:
     if not features:
         features = [text or "empty"]
 
-    # Accumulate deterministic signed projections per token/gram so lexical overlap yields high cosine similarity.
     for feature in features:
         digest = hashlib.sha256(feature.encode("utf-8")).digest()
         for slot in range(0, 32, 4):
@@ -51,55 +47,96 @@ def _sha256_fallback_vector(text: str, dim: int) -> list[float]:
     return [v / norm for v in vec]
 
 
-def _embed_gemini_sync(texts: list[str], dim: int) -> list[list[float]]:
+def _embed_gemini_sync(
+    texts: list[str], dim: int, input_type: EmbedInputType
+) -> list[list[float]]:
     client = genai.Client(api_key=settings.gemini_api_key)
+    task_type = (
+        "RETRIEVAL_QUERY" if input_type == "search_query" else "RETRIEVAL_DOCUMENT"
+    )
     response = client.models.embed_content(
         model="gemini-embedding-001",
         contents=texts,
-        config=types.EmbedContentConfig(output_dimensionality=dim),
+        config=types.EmbedContentConfig(
+            output_dimensionality=dim,
+            task_type=task_type,
+        ),
     )
     return [list(item.values) for item in response.embeddings]
 
 
-def _embed_bedrock_sync(texts: list[str], dim: int) -> list[list[float]]:
-    client = boto3.client(
-        "bedrock-runtime",
-        region_name=settings.aws_region,
-        aws_access_key_id=settings.aws_access_key_id,
-        aws_secret_access_key=settings.aws_secret_access_key,
-    )
+def _embed_bedrock_cohere_sync(
+    texts: list[str],
+    dim: int,
+    input_type: EmbedInputType,
+) -> list[list[float]]:
+    client = boto3.client("bedrock-runtime", **settings.bedrock_client_kwargs())
     vectors: list[list[float]] = []
-    for text in texts:
-        body = json.dumps({"inputText": text, "dimensions": dim, "normalize": True})
-        response = client.invoke_model(
-            modelId="amazon.titan-embed-text-v2:0",
-            body=body,
-            contentType="application/json",
-            accept="application/json",
+
+    for start in range(0, len(texts), _COHERE_BATCH_SIZE):
+        batch = texts[start : start + _COHERE_BATCH_SIZE]
+        body = json.dumps(
+            {
+                "texts": batch,
+                "input_type": input_type,
+                "embedding_types": ["float"],
+                "output_dimension": dim,
+                "truncate": "RIGHT",
+            }
         )
+        try:
+            response = client.invoke_model(
+                modelId=settings.bedrock_embedding_model_id,
+                body=body,
+                contentType="application/json",
+                accept="application/json",
+            )
+        except ClientError as exc:
+            err = exc.response.get("Error", {})
+            code = err.get("Code", "ClientError")
+            msg = err.get("Message", str(exc))
+            raise RuntimeError(
+                f"Bedrock embedding error ({code}) for '{settings.bedrock_embedding_model_id}' "
+                f"in {settings.aws_region}: {msg}"
+            ) from exc
+        except BotoCoreError as exc:
+            raise RuntimeError(
+                f"Bedrock embedding SDK error for '{settings.bedrock_embedding_model_id}' "
+                f"in {settings.aws_region}: {exc}"
+            ) from exc
+
         payload = json.loads(response["body"].read())
-        vectors.append([float(v) for v in payload["embedding"]])
+        batch_vectors = payload.get("embeddings", {}).get("float")
+        if not isinstance(batch_vectors, list) or len(batch_vectors) != len(batch):
+            raise RuntimeError(
+                f"Unexpected Bedrock embedding response from '{settings.bedrock_embedding_model_id}'"
+            )
+        vectors.extend([float(v) for v in vec] for vec in batch_vectors)
+
     return vectors
 
 
 def active_embedding_model_name() -> str:
-    if _has_real_key(settings.openai_api_key):
+    if is_configured_secret(settings.openai_api_key):
         return "openai/text-embedding-3-small"
-    if _has_real_key(settings.gemini_api_key):
+    if is_configured_secret(settings.gemini_api_key):
         return "google/gemini-embedding-001"
-    if _has_real_key(settings.aws_access_key_id) and _has_real_key(settings.aws_secret_access_key):
-        return "bedrock/amazon.titan-embed-text-v2:0"
+    if settings.has_bedrock_credentials:
+        return f"bedrock/{settings.bedrock_embedding_model_id}"
     return "local/sha256-fallback"
 
 
-async def embed_texts(texts: list[str]) -> list[list[float]]:
+async def embed_texts(
+    texts: list[str],
+    input_type: EmbedInputType = "search_document",
+) -> list[list[float]]:
     global _FALLBACK_WARNED
     if not texts:
         return []
 
-    dim = settings.embedding_dim
+    dim = settings.embedding_dimension
 
-    if _has_real_key(settings.openai_api_key):
+    if is_configured_secret(settings.openai_api_key):
         client = AsyncOpenAI(api_key=settings.openai_api_key)
         response = await client.embeddings.create(
             model="text-embedding-3-small",
@@ -108,11 +145,13 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
         )
         return [list(item.embedding) for item in response.data]
 
-    if _has_real_key(settings.gemini_api_key):
-        return await asyncio.to_thread(_embed_gemini_sync, texts, dim)
+    if is_configured_secret(settings.gemini_api_key):
+        return await asyncio.to_thread(_embed_gemini_sync, texts, dim, input_type)
 
-    if _has_real_key(settings.aws_access_key_id) and _has_real_key(settings.aws_secret_access_key):
-        return await asyncio.to_thread(_embed_bedrock_sync, texts, dim)
+    if settings.has_bedrock_credentials:
+        return await asyncio.to_thread(
+            _embed_bedrock_cohere_sync, texts, dim, input_type
+        )
 
     if not _FALLBACK_WARNED:
         logger.warning(
@@ -121,3 +160,11 @@ async def embed_texts(texts: list[str]) -> list[list[float]]:
         _FALLBACK_WARNED = True
 
     return [_sha256_fallback_vector(text, dim) for text in texts]
+
+
+async def embed_document(text: str) -> list[float]:
+    return (await embed_texts([text], input_type="search_document"))[0]
+
+
+async def embed_query(text: str) -> list[float]:
+    return (await embed_texts([text], input_type="search_query"))[0]

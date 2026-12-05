@@ -4,7 +4,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import KnowledgeChunkORM, KnowledgeSourceORM
 from app.schemas import SourceCitation
-from app.services.embeddings import embed_texts
+from app.services.embeddings import embed_query
 from app.services.folder_service import get_agent_effective_source_ids
 
 
@@ -29,10 +29,9 @@ async def retrieve_agent_context(
     if not allowed_source_ids:
         return []
 
-    vectors = await embed_texts([cleaned_query])
-    if not vectors:
+    query_vec = await embed_query(cleaned_query)
+    if not query_vec:
         return []
-    query_vec = vectors[0]
 
     distance_expr = KnowledgeChunkORM.embedding.cosine_distance(query_vec)
     stmt = (
