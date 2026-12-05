@@ -2,12 +2,19 @@ import { useEffect, useRef, useState } from "react";
 import { RotateCcw, Send, X } from "lucide-react";
 import { api } from "../../lib/api";
 import type { Agent, SourceCitation } from "../../types/kaio";
-import { formatModelId, formatSourcesUsed } from "../../utils/format";
+import {
+  formatDateTime,
+  formatLocalTime,
+  formatModelId,
+  formatSourcesUsed,
+} from "../../utils/format";
+import { MarkdownMessage } from "../ui/MarkdownMessage";
 
 interface SandboxMessage {
   id: string;
   role: "user" | "assistant";
   content: string;
+  createdAt: string;
   sourcesUsed?: (SourceCitation | string)[];
   modelUsed?: string;
   latencyMs?: number;
@@ -75,6 +82,7 @@ export function TestChatDrawer({
       id: `u_${Date.now().toString(36)}`,
       role: "user",
       content: trimmed,
+      createdAt: new Date().toISOString(),
     };
 
     setMessages((prev) => [...prev, userMsg]);
@@ -94,6 +102,7 @@ export function TestChatDrawer({
         id: `a_${Date.now().toString(36)}`,
         role: "assistant",
         content: response.reply,
+        createdAt: response.created_at ?? new Date().toISOString(),
         sourcesUsed: response.sources_used,
         modelUsed: response.model_used,
         latencyMs: response.latency_ms,
@@ -188,31 +197,60 @@ export function TestChatDrawer({
               className={`flex ${isUser ? "justify-end" : "justify-start"}`}
             >
               <div
-                className={`max-w-[90%] rounded-lg border px-3.5 py-2.5 text-[13px] leading-4.5 ${
+                className={`max-w-[90%] rounded-lg border px-3.5 py-2.5 text-[13px] leading-relaxed ${
                   isUser
                     ? "border-active-nav-border bg-active-nav text-ink"
                     : "border-outline bg-card text-ink"
                 }`}
               >
-                <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                {isUser ? (
+                  <>
+                    <p className="whitespace-pre-wrap break-words">{message.content}</p>
+                    <div className="mt-1.5 flex justify-end">
+                      <time
+                        dateTime={message.createdAt}
+                        title={formatDateTime(message.createdAt)}
+                        className="font-mono text-[10px] text-ink-muted tabular-nums"
+                      >
+                        {formatLocalTime(message.createdAt)}
+                      </time>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <MarkdownMessage content={message.content} />
 
-                {!isUser && (
-                  <div className="mt-2.5 space-y-1 border-t border-outline pt-2 font-mono text-[11px] leading-4 text-ink-muted tabular-nums">
-                    <p>
-                      <span className="text-ink-muted">Sources used: </span>
-                      <span className="text-ink">
-                        {formatSourcesUsed(message.sourcesUsed)}
-                      </span>
-                    </p>
-                    <p className="flex items-center justify-between gap-2">
-                      <span>{message.latencyMs ?? 0} ms</span>
-                      {message.modelUsed && (
-                        <span className="truncate">
-                          {formatModelId(message.modelUsed)}
+                    <div className="mt-2.5 space-y-1.5 border-t border-outline pt-2 font-mono text-[11px] leading-4 text-ink-muted tabular-nums">
+                      <p>
+                        <span className="text-ink-muted">Sources used: </span>
+                        <span className="text-ink">
+                          {formatSourcesUsed(message.sourcesUsed)}
                         </span>
-                      )}
-                    </p>
-                  </div>
+                      </p>
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex shrink-0 items-center gap-2 whitespace-nowrap">
+                          <span className="whitespace-nowrap tabular-nums">
+                            {message.latencyMs ?? 0} ms
+                          </span>
+                          <span className="text-[#4B5565]" aria-hidden="true">
+                            ·
+                          </span>
+                          <time
+                            dateTime={message.createdAt}
+                            title={formatDateTime(message.createdAt)}
+                            className="whitespace-nowrap tabular-nums"
+                          >
+                            {formatLocalTime(message.createdAt)}
+                          </time>
+                        </div>
+                        {message.modelUsed && (
+                          <span className="min-w-0 truncate text-right">
+                            {formatModelId(message.modelUsed)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </>
                 )}
               </div>
             </div>

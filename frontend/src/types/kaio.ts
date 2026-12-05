@@ -145,4 +145,5 @@ export interface ChatResponse {
   sources_used: (SourceCitation | string)[];
   model_used: string;
   latency_ms: number;
+  created_at: string;
 }

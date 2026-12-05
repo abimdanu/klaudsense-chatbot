@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock
+from uuid import uuid4
 
 from botocore.exceptions import BotoCoreError, ClientError
 import httpx
@@ -214,20 +215,22 @@ async def test_create_agent_defaults_to_active_nova2_lite_and_avoids_name_collis
 async def test_patch_agent_renames_validates_and_rejects_duplicate_names(
     client: httpx.AsyncClient,
 ) -> None:
+    suffix = uuid4().hex[:6]
+    target_name = f"Kaio Solutions Specialist {suffix}"
     agent_a = (await client.post("/api/agents", json={})).json()
     agent_b = (await client.post("/api/agents", json={})).json()
 
     # Valid PATCH rename trims whitespace and persists
     rename_resp = await client.patch(
         f"/api/agents/{agent_a['id']}",
-        json={"name": "  Kaio Solutions Specialist  "},
+        json={"name": f"  {target_name}  "},
     )
     assert rename_resp.status_code == 200, rename_resp.text
-    assert rename_resp.json()["name"] == "Kaio Solutions Specialist"
+    assert rename_resp.json()["name"] == target_name
 
     get_resp = await client.get(f"/api/agents/{agent_a['id']}")
     assert get_resp.status_code == 200
-    assert get_resp.json()["name"] == "Kaio Solutions Specialist"
+    assert get_resp.json()["name"] == target_name
 
     # Blank / whitespace-only rename returns 422
     empty_resp = await client.patch(
@@ -239,7 +242,53 @@ async def test_patch_agent_renames_validates_and_rejects_duplicate_names(
     # Duplicate rename (case-insensitive) returns 409 with clear detail
     dup_resp = await client.patch(
         f"/api/agents/{agent_b['id']}",
-        json={"name": "kaio solutions specialist"},
+        json={"name": target_name.lower()},
     )
     assert dup_resp.status_code == 409
     assert dup_resp.json()["detail"] == "An agent with this name already exists"
+
+
+@pytest.mark.asyncio
+async def test_chat_response_and_history_include_created_at_timestamp(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", None)
+    monkeypatch.setattr(settings, "aws_secret_access_key", None)
+    monkeypatch.setattr(settings, "aws_bearer_token_bedrock", None)
+    monkeypatch.setattr(settings, "gemini_api_key", "")
+    monkeypatch.setattr(settings, "openai_api_key", "")
+
+    agent = (await client.post("/api/agents", json={})).json()
+
+    sandbox_resp = await client.post(
+        "/api/chat",
+        json={
+            "agent_id": agent["id"],
+            "session_id": "sandbox_ts_check",
+            "message": "Hello sandbox",
+            "is_sandbox": True,
+        },
+    )
+    assert sandbox_resp.status_code == 200, sandbox_resp.text
+    sandbox_data = sandbox_resp.json()
+    assert sandbox_data["created_at"]
+
+    web_resp = await client.post(
+        "/api/chat",
+        json={
+            "agent_id": agent["id"],
+            "session_id": "web_ts_check",
+            "message": "Hello widget",
+            "is_sandbox": False,
+        },
+    )
+    assert web_resp.status_code == 200, web_resp.text
+    assert web_resp.json()["created_at"]
+
+    convs = (await client.get("/api/conversations")).json()
+    matching = [c for c in convs if c["session_id"] == "web_ts_check"]
+    assert len(matching) == 1
+    msgs = (await client.get(f"/api/conversations/{matching[0]['id']}/messages")).json()
+    assert len(msgs) == 2
+    assert all(msg["created_at"] for msg in msgs)

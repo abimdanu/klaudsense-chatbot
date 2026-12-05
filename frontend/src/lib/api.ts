@@ -872,6 +872,7 @@ export const api = {
       conv.updated_at = now;
     }
 
+    const assistantNow = new Date(Date.now() + 1).toISOString();
     store.messages.push(
       {
         id: `msg_${Date.now().toString(36)}_u`,
@@ -888,7 +889,7 @@ export const api = {
         sources_used: citedTitles,
         model_used: modelUsed,
         latency_ms: latency,
-        created_at: new Date(Date.now() + 1).toISOString(),
+        created_at: assistantNow,
       }
     );
 
@@ -898,6 +899,7 @@ export const api = {
       sources_used: citedTitles,
       model_used: modelUsed,
       latency_ms: latency,
+      created_at: assistantNow,
     };
   },
 };

@@ -145,12 +145,12 @@ async def send_chat(
         ) from exc
 
     latency_ms = max(1, int((time.perf_counter() - started) * 1000))
+    assistant_created_at = max(
+        datetime.now(timezone.utc),
+        user_created_at + timedelta(microseconds=1),
+    )
 
     if not payload.is_sandbox:
-        assistant_created_at = max(
-            datetime.now(timezone.utc),
-            user_created_at + timedelta(microseconds=1),
-        )
         if conversation is None:
             conversation = ConversationORM(
                 id=f"conv_{uuid4().hex[:10]}",
@@ -202,4 +202,5 @@ async def send_chat(
         sources_used=sources_used,
         model_used=model_used,
         latency_ms=latency_ms,
+        created_at=assistant_created_at,
     )

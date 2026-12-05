@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 import re
 from typing import Literal
 
@@ -259,6 +259,7 @@ class ChatResponse(BaseModel):
     sources_used: list[SourceCitation]
     model_used: str
     latency_ms: int
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class HealthOut(BaseModel):

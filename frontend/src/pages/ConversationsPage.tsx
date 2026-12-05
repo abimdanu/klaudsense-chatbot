@@ -1,10 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { X } from "lucide-react";
 import { EmptyState } from "../components/ui/EmptyState";
+import { MarkdownMessage } from "../components/ui/MarkdownMessage";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/SegmentedControl";
 import { api } from "../lib/api";
 import type { Conversation, Message } from "../types/kaio";
-import { formatDateTime, formatModelId, formatSourcesUsed } from "../utils/format";
+import {
+  formatDateTime,
+  formatLocalTime,
+  formatModelId,
+  formatSourcesUsed,
+} from "../utils/format";
 
 type ChannelFilter = "all" | "web_widget" | "sandbox";
 
@@ -319,14 +325,22 @@ export function ConversationsPage() {
                         >
                           <div className="mb-1.5 flex items-center justify-between gap-4 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
                             <span>{isUser ? "VISITOR" : "ASSISTANT"}</span>
-                            <span className="tabular-nums">
-                              {formatDateTime(message.created_at)}
-                            </span>
+                            <time
+                              dateTime={message.created_at}
+                              title={formatDateTime(message.created_at)}
+                              className="whitespace-nowrap tabular-nums"
+                            >
+                              {formatLocalTime(message.created_at)}
+                            </time>
                           </div>
 
-                          <p className="whitespace-pre-wrap break-words">
-                            {message.content}
-                          </p>
+                          {isUser ? (
+                            <p className="whitespace-pre-wrap break-words">
+                              {message.content}
+                            </p>
+                          ) : (
+                            <MarkdownMessage content={message.content} />
+                          )}
 
                           {!isUser && (
                             <div className="mt-3 space-y-1 border-t border-outline pt-2.5 font-mono text-[11px] leading-4 text-ink-muted tabular-nums">
@@ -336,12 +350,16 @@ export function ConversationsPage() {
                                   {formatSourcesUsed(message.sources_used)}
                                 </span>
                               </p>
-                              <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center justify-between gap-3">
                                 {message.model_used && (
-                                  <span>{formatModelId(message.model_used)}</span>
+                                  <span className="min-w-0 truncate">
+                                    {formatModelId(message.model_used)}
+                                  </span>
                                 )}
                                 {message.latency_ms !== undefined && (
-                                  <span>{message.latency_ms} ms</span>
+                                  <span className="shrink-0 whitespace-nowrap tabular-nums">
+                                    {message.latency_ms} ms
+                                  </span>
                                 )}
                               </div>
                             </div>
