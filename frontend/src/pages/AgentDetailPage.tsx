@@ -5,6 +5,7 @@ import {
   Check,
   Cpu,
   MessageSquare,
+  Pencil,
   Plug,
   SlidersHorizontal,
   Terminal,
@@ -86,8 +87,13 @@ export function AgentDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [isCompact, setIsCompact] = useState(false);
   const [unsavedModalOpen, setUnsavedModalOpen] = useState(false);
+  const [editingHeaderName, setEditingHeaderName] = useState(false);
+  const [headerNameInput, setHeaderNameInput] = useState("");
+  const [renamingHeader, setRenamingHeader] = useState(false);
+  const [renameError, setRenameError] = useState<string | null>(null);
 
   const pendingNavActionRef = useRef<(() => void) | null>(null);
+  const headerNameInputRef = useRef<HTMLInputElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const sentinelRef = useRef<HTMLDivElement | null>(null);
 
@@ -237,6 +243,74 @@ export function AgentDetailPage() {
           }
         : prev
     );
+  }
+
+  function startHeaderRename() {
+    if (!draft || renamingHeader) return;
+    setRenameError(null);
+    setHeaderNameInput(draft.name);
+    setEditingHeaderName(true);
+    window.requestAnimationFrame(() => {
+      headerNameInputRef.current?.focus();
+      headerNameInputRef.current?.select();
+    });
+  }
+
+  function cancelHeaderRename() {
+    setEditingHeaderName(false);
+    setRenameError(null);
+    if (savedAgent) {
+      setHeaderNameInput(savedAgent.name);
+    }
+  }
+
+  async function commitHeaderRename() {
+    if (!draft || !editingHeaderName || renamingHeader) return;
+    const trimmed = headerNameInput.trim();
+    if (!trimmed) {
+      setRenameError("Agent name cannot be empty.");
+      return;
+    }
+    if (savedAgent && trimmed === savedAgent.name) {
+      setEditingHeaderName(false);
+      setRenameError(null);
+      return;
+    }
+
+    setRenamingHeader(true);
+    setRenameError(null);
+    try {
+      const updated = await api.updateAgent(draft.id, { name: trimmed });
+      setSavedAgent((prev) =>
+        prev
+          ? { ...prev, name: updated.name, updated_at: updated.updated_at }
+          : updated
+      );
+      setDraft((prev) =>
+        prev
+          ? { ...prev, name: updated.name, updated_at: updated.updated_at }
+          : updated
+      );
+      setEditingHeaderName(false);
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 2500);
+    } catch (err) {
+      setRenameError(
+        err instanceof Error ? err.message : "Failed to rename agent."
+      );
+    } finally {
+      setRenamingHeader(false);
+    }
+  }
+
+  function handleHeaderNameKeyDown(event: React.KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void commitHeaderRename();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      cancelHeaderRename();
+    }
   }
 
   async function handleSave(): Promise<boolean> {
@@ -524,13 +598,53 @@ export function AgentDetailPage() {
               </div>
 
               <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="font-mono text-[11px] font-medium leading-4 tracking-[0.08em] uppercase text-ink-muted">
                     AGENT CONFIGURATION
                   </p>
-                  <h1 className="mt-0.5 truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink">
-                    {draft.name || "Untitled Agent"}
-                  </h1>
+                  {editingHeaderName ? (
+                    <div className="mt-0.5 max-w-lg">
+                      <label htmlFor="agent-header-name-input" className="sr-only">
+                        Agent Name
+                      </label>
+                      <input
+                        ref={headerNameInputRef}
+                        id="agent-header-name-input"
+                        type="text"
+                        maxLength={120}
+                        value={headerNameInput}
+                        disabled={renamingHeader}
+                        onChange={(event) => {
+                          setHeaderNameInput(event.target.value);
+                          setRenameError(null);
+                        }}
+                        onBlur={() => void commitHeaderRename()}
+                        onKeyDown={handleHeaderNameKeyDown}
+                        className="h-9 w-full rounded-md border border-primary bg-surface px-3 text-lg font-semibold text-ink focus:outline-none disabled:opacity-60"
+                      />
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={startHeaderRename}
+                      title="Click to rename agent"
+                      className="group mt-0.5 inline-flex max-w-full items-center gap-2 rounded-md text-left focus-visible:outline-2 focus-visible:outline-primary"
+                    >
+                      <h1 className="truncate text-2xl font-semibold leading-8 tracking-[-0.02em] text-ink group-hover:text-white">
+                        {draft.name || "Untitled Agent"}
+                      </h1>
+                      <Pencil
+                        className="h-3.5 w-3.5 shrink-0 text-ink-muted opacity-60 transition-opacity group-hover:text-ink group-hover:opacity-100"
+                        strokeWidth={1.5}
+                        aria-hidden="true"
+                      />
+                    </button>
+                  )}
+                  {renameError && (
+                    <p role="alert" className="mt-1 text-xs text-red-300">
+                      {renameError}
+                    </p>
+                  )}
                 </div>
 
                 {renderHeaderActions(false)}
