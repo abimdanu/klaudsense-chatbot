@@ -96,6 +96,7 @@ class AgentORM(Base):
         String(255),
         ForeignKey("model_configs.id", onupdate="CASCADE", ondelete="RESTRICT"),
         nullable=False,
+        default="bedrock/global.amazon.nova-2-lite-v1:0",
     )
     fallback_model_id: Mapped[str | None] = mapped_column(
         String(255),

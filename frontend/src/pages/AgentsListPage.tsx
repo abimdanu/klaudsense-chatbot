@@ -56,7 +56,8 @@ export function AgentsListPage() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const hasLoadedOnce = useRef(false);
 
   const loadData = useCallback(async (isRefresh = false, q?: string) => {
@@ -65,7 +66,7 @@ export function AgentsListPage() {
     } else {
       setLoading(true);
     }
-    setError(null);
+    setLoadError(null);
 
     try {
       const [agentList, knowledgeList, skillList] = await Promise.all([
@@ -78,7 +79,7 @@ export function AgentsListPage() {
       setSkillsCount(skillList.length);
       hasLoadedOnce.current = true;
     } catch (err) {
-      setError(
+      setLoadError(
         err instanceof Error ? err.message : "Failed to load agents workspace."
       );
     } finally {
@@ -101,11 +102,11 @@ export function AgentsListPage() {
         const list = await api.listAgents(trimmedQuery);
         if (!cancelled) {
           setAgents(list);
-          setError(null);
+          setLoadError(null);
         }
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to search agents.");
+          setLoadError(err instanceof Error ? err.message : "Failed to search agents.");
         }
       }
     }, 180);
@@ -125,15 +126,29 @@ export function AgentsListPage() {
     );
   }, [agents, trimmedQuery]);
 
+  function getNextUntitledName(): string {
+    const existing = new Set(agents.map((agent) => agent.name.trim().toLowerCase()));
+    if (!existing.has("untitled agent")) {
+      return "Untitled Agent";
+    }
+    let suffix = 2;
+    while (existing.has(`untitled agent ${suffix}`)) {
+      suffix += 1;
+    }
+    return `Untitled Agent ${suffix}`;
+  }
+
   async function handleAddAgent() {
     if (creating) return;
     setCreating(true);
-    setError(null);
+    setActionError(null);
     try {
-      const created = await api.createAgent();
+      const created = await api.createAgent({ name: getNextUntitledName() });
       navigate(`/agents/${created.id}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to create draft agent.");
+      setActionError(
+        err instanceof Error ? err.message : "Failed to create agent."
+      );
       setCreating(false);
     }
   }
@@ -242,7 +257,24 @@ export function AgentsListPage() {
           </div>
         </div>
 
-        {error && (
+        {actionError && (
+          <div
+            role="alert"
+            className="flex items-center justify-between gap-3 rounded-lg border border-red-500/30 bg-red-950/20 px-4 py-3 text-[13px] text-red-300"
+          >
+            <span>{actionError}</span>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              aria-label="Dismiss error"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-red-300/80 hover:bg-red-500/20 hover:text-red-200"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        {loadError && (
           <div
             role="alert"
             className="flex flex-col gap-3 rounded-lg border border-red-500/30 bg-card p-5 sm:flex-row sm:items-center sm:justify-between"
@@ -251,7 +283,7 @@ export function AgentsListPage() {
               <p className="text-sm font-medium text-ink">
                 Could not load AI Agents
               </p>
-              <p className="mt-0.5 text-[13px] text-ink-muted">{error}</p>
+              <p className="mt-0.5 text-[13px] text-ink-muted">{loadError}</p>
             </div>
             <button
               type="button"
@@ -263,7 +295,7 @@ export function AgentsListPage() {
           </div>
         )}
 
-        {loading && !error && (
+        {loading && !loadError && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2" aria-busy="true">
             {[0, 1].map((slot) => (
               <div
@@ -284,7 +316,7 @@ export function AgentsListPage() {
           </div>
         )}
 
-        {!loading && !error && filteredAgents.length === 0 && trimmedQuery !== "" && (
+        {!loading && !loadError && filteredAgents.length === 0 && trimmedQuery !== "" && (
           <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
             <UnpluggedCircuitGraphic />
             <h2 className="mt-4 text-sm font-semibold text-ink">
@@ -303,7 +335,7 @@ export function AgentsListPage() {
           </div>
         )}
 
-        {!loading && !error && filteredAgents.length === 0 && trimmedQuery === "" && (
+        {!loading && !loadError && filteredAgents.length === 0 && trimmedQuery === "" && (
           <div className="flex flex-col items-center justify-center px-4 py-14 text-center">
             <UnpluggedCircuitGraphic />
             <h2 className="mt-4 text-sm font-semibold text-ink">
@@ -323,7 +355,7 @@ export function AgentsListPage() {
           </div>
         )}
 
-        {!loading && !error && filteredAgents.length > 0 && (
+        {!loading && !loadError && filteredAgents.length > 0 && (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {filteredAgents.map((agent) => (
               <AgentCard key={agent.id} agent={agent} />

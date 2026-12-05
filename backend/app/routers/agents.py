@@ -2,7 +2,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
-from sqlalchemy import delete, or_, select
+from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -98,25 +98,73 @@ async def list_agents(
     return [serialize_agent(agent) for agent in result.scalars().all()]
 
 
+async def _resolve_default_model_id(
+    payload: AgentCreate,
+    db: AsyncSession,
+) -> str:
+    if "default_model_id" in payload.model_fields_set and payload.default_model_id:
+        return payload.default_model_id
+
+    preferred_id = "bedrock/global.amazon.nova-2-lite-v1:0"
+    preferred_active = (
+        await db.execute(
+            select(ModelConfigORM.id).where(
+                ModelConfigORM.id == preferred_id,
+                ModelConfigORM.is_active.is_(True),
+            )
+        )
+    ).scalar_one_or_none()
+    if preferred_active:
+        return preferred_active
+
+    first_active = (
+        await db.execute(
+            select(ModelConfigORM.id)
+            .where(ModelConfigORM.is_active.is_(True))
+            .order_by(ModelConfigORM.provider.asc(), ModelConfigORM.id.asc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return first_active or preferred_id
+
+
+async def _next_untitled_agent_name(db: AsyncSession) -> str:
+    existing_names = {
+        row.lower()
+        for row in (
+            await db.execute(
+                select(AgentORM.name).where(
+                    AgentORM.workspace_id == settings.default_workspace_id,
+                    AgentORM.archived_at.is_(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    }
+    if "untitled agent" not in existing_names:
+        return "Untitled Agent"
+    suffix = 2
+    while f"untitled agent {suffix}" in existing_names:
+        suffix += 1
+    return f"Untitled Agent {suffix}"
+
+
 @router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     payload: AgentCreate = Body(default_factory=AgentCreate),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    default_model_id = payload.default_model_id
-    if not default_model_id:
-        model_result = await db.execute(
-            select(ModelConfigORM.id).where(ModelConfigORM.is_active.is_(True)).limit(1)
-        )
-        default_model_id = (
-            model_result.scalar() or "bedrock/anthropic.claude-haiku-4-5"
-        )
+    default_model_id = await _resolve_default_model_id(payload, db)
 
     if payload.fallback_model_id and payload.fallback_model_id == default_model_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Fallback model must differ from default model",
         )
+
+    requested_name = (payload.name or "").strip()
+    resolved_name = requested_name or await _next_untitled_agent_name(db)
 
     now = datetime.now(timezone.utc)
     normalized_temp = _normalize_temperature(
@@ -125,7 +173,7 @@ async def create_agent(
     agent = AgentORM(
         id=f"ag_{uuid4().hex[:10]}",
         workspace_id=settings.default_workspace_id,
-        name=(payload.name or "").strip() or "Untitled Agent",
+        name=resolved_name,
         description=(payload.description or "").strip()
         or "Draft agent configuration. Set purpose, model routing, and knowledge grounding.",
         default_model_id=default_model_id,
@@ -172,6 +220,7 @@ async def get_agent(
     return serialize_agent(agent)
 
 
+@router.patch("/{agent_id}", response_model=AgentOut)
 @router.put("/{agent_id}", response_model=AgentOut)
 async def update_agent(
     agent_id: str,
@@ -186,6 +235,30 @@ async def update_agent(
         )
 
     updates = payload.model_dump(exclude_unset=True)
+    if "name" in updates and updates["name"] is not None:
+        candidate_name = updates["name"].strip()
+        if not candidate_name:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Agent name cannot be empty",
+            )
+        existing_id = (
+            await db.execute(
+                select(AgentORM.id).where(
+                    AgentORM.workspace_id == settings.default_workspace_id,
+                    AgentORM.archived_at.is_(None),
+                    AgentORM.id != agent_id,
+                    func.lower(AgentORM.name) == candidate_name.lower(),
+                )
+            )
+        ).scalar_one_or_none()
+        if existing_id is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An agent with this name already exists",
+            )
+        updates["name"] = candidate_name
+
     for field, value in updates.items():
         if field == "behaviors" and value is not None:
             setattr(agent, field, value)
@@ -209,6 +282,11 @@ async def update_agent(
         await db.commit()
     except IntegrityError as exc:
         await db.rollback()
+        if "agents_ws_lower_name_uq" in str(exc.orig):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An agent with this name already exists",
+            ) from exc
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="Agent name already exists or referenced model is invalid",

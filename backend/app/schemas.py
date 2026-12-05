@@ -157,7 +157,7 @@ class AgentOut(BaseModel):
 class AgentCreate(BaseModel):
     name: str | None = None
     description: str | None = None
-    default_model_id: str | None = None
+    default_model_id: str | None = "bedrock/global.amazon.nova-2-lite-v1:0"
     fallback_model_id: str | None = None
     temperature_preset: TemperaturePreset = "balance"
     temperature_value: float | None = None
@@ -169,7 +169,7 @@ class AgentCreate(BaseModel):
 
 
 class AgentUpdate(BaseModel):
-    name: str | None = Field(default=None, min_length=1, max_length=255)
+    name: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = None
     default_model_id: str | None = None
     fallback_model_id: str | None = None
@@ -178,6 +178,16 @@ class AgentUpdate(BaseModel):
     personality_preset: PersonalityPreset | None = None
     system_prompt: str | None = None
     behaviors: AgentBehaviorFlags | None = None
+
+    @field_validator("name")
+    @classmethod
+    def validate_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("Agent name cannot be empty")
+        return cleaned
 
 
 class AgentLinkToggleIn(BaseModel):

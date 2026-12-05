@@ -197,7 +197,7 @@ export const api = {
     const firstActiveModel =
       store.models.find((m) => m.is_active)?.id ??
       store.models[0]?.id ??
-      "bedrock/anthropic.claude-haiku-4-5";
+      "bedrock/global.amazon.nova-2-lite-v1:0";
     const draftNumber = store.agents.length + 1;
 
     const created: Agent = {
@@ -241,7 +241,7 @@ export const api = {
         : patch;
     if (!USE_MOCKS) {
       return requestJson<Agent>(`/api/agents/${id}`, {
-        method: "PUT",
+        method: "PATCH",
         body: JSON.stringify(normalizedPatch),
       });
     }
@@ -849,7 +849,7 @@ export const api = {
 
     const reply = `[${toneLabel} | ${agent?.name ?? "Kaio Agent"}] Re: "${payload.message.trim()}". ${groundingNote}${skillsNote}`;
     const modelUsed =
-      agent?.default_model_id ?? "bedrock/anthropic.claude-haiku-4-5";
+      agent?.default_model_id ?? "bedrock/global.amazon.nova-2-lite-v1:0";
     const now = new Date().toISOString();
 
     let conv = store.conversations.find(
