@@ -4,7 +4,7 @@ from uuid import uuid4
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
+from app.config import is_configured_secret, settings
 from app.models import (
     AgentKnowledgeORM,
     AgentORM,
@@ -70,7 +70,7 @@ async def _backfill_seeded_chunks(db: AsyncSession) -> None:
         chunks = chunk_text(corpus)
         if not chunks:
             continue
-        vectors = await embed_texts(chunks)
+        vectors = await embed_texts(chunks, input_type="search_document")
         for idx, chunk in enumerate(chunks):
             db.add(
                 KnowledgeChunkORM(
@@ -103,34 +103,30 @@ async def seed_database(db: AsyncSession) -> None:
 
     count_result = await db.execute(select(func.count()).select_from(ModelConfigORM))
     if (count_result.scalar() or 0) == 0:
+        bedrock_status = "connected" if settings.has_bedrock_credentials else "unconfigured"
+        gemini_status = "connected" if is_configured_secret(settings.gemini_api_key) else "unconfigured"
+        openai_status = "connected" if is_configured_secret(settings.openai_api_key) else "unconfigured"
         models = [
             ModelConfigORM(
-                id="bedrock/anthropic.claude-haiku-4-5",
+                id="bedrock/global.amazon.nova-2-lite-v1:0",
                 provider="bedrock",
-                display_name="Claude Haiku 4.5 (AWS Bedrock)",
+                display_name="Amazon Nova 2 Lite",
                 is_active=True,
-                status="connected",
-            ),
-            ModelConfigORM(
-                id="bedrock/amazon.nova-pro-v1:0",
-                provider="bedrock",
-                display_name="Amazon Nova Pro (AWS Bedrock)",
-                is_active=True,
-                status="connected",
+                status=bedrock_status,
             ),
             ModelConfigORM(
                 id="google/gemini-2.5-flash",
                 provider="google",
                 display_name="Gemini 2.5 Flash (Google)",
                 is_active=True,
-                status="connected",
+                status=gemini_status,
             ),
             ModelConfigORM(
                 id="openai/gpt-4o-mini",
                 provider="openai",
                 display_name="GPT-4o Mini (OpenAI)",
                 is_active=True,
-                status="unconfigured",
+                status=openai_status,
             ),
         ]
 
@@ -230,8 +226,8 @@ async def seed_database(db: AsyncSession) -> None:
                     "Primary website advisor handling B2B service inquiries, pilot scoping, "
                     "and technical consultation booking."
                 ),
-                default_model_id="bedrock/anthropic.claude-haiku-4-5",
-                fallback_model_id="google/gemini-2.5-flash",
+                default_model_id="bedrock/global.amazon.nova-2-lite-v1:0",
+                fallback_model_id=None,
                 temperature_preset="balance",
                 temperature_value=None,
                 personality_preset="sales",
@@ -257,7 +253,7 @@ async def seed_database(db: AsyncSession) -> None:
                     "routing, and SLA documentation lookup."
                 ),
                 default_model_id="google/gemini-2.5-flash",
-                fallback_model_id="bedrock/anthropic.claude-haiku-4-5",
+                fallback_model_id="bedrock/global.amazon.nova-2-lite-v1:0",
                 temperature_preset="precise",
                 temperature_value=None,
                 personality_preset="professional",
@@ -342,7 +338,7 @@ async def seed_database(db: AsyncSession) -> None:
                     "endpoints, audit logging, and private knowledge indexing."
                 ),
                 sources_used=["Enterprise Deployment & SLA Guide"],
-                model_used="bedrock/anthropic.claude-haiku-4-5",
+                model_used="bedrock/global.amazon.nova-2-lite-v1:0",
                 latency_ms=420,
                 created_at=dt("2026-12-02T16:12:00Z"),
             ),

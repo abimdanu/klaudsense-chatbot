@@ -16,7 +16,11 @@ from app.models import (
     SkillORM,
 )
 from app.schemas import ChatRequest, ChatResponse, SourceCitation
-from app.services.llm_router import generate_chat_completion, resolve_temperature
+from app.services.llm_router import (
+    LLMProviderError,
+    generate_chat_completion,
+    resolve_temperature,
+)
 from app.services.retriever import retrieve_agent_context
 
 router = APIRouter(prefix="/chat", tags=["chat"])
@@ -125,14 +129,20 @@ async def send_chat(
     history_messages.append({"role": "user", "content": user_text})
 
     temperature = resolve_temperature(agent)
-    reply, model_used = await generate_chat_completion(
-        model_id=agent.default_model_id,
-        fallback_model_id=agent.fallback_model_id,
-        system_prompt=effective_system_prompt,
-        messages=history_messages,
-        temperature=temperature,
-        db=db,
-    )
+    try:
+        reply, model_used = await generate_chat_completion(
+            model_id=agent.default_model_id,
+            fallback_model_id=agent.fallback_model_id,
+            system_prompt=effective_system_prompt,
+            messages=history_messages,
+            temperature=temperature,
+            db=db,
+        )
+    except LLMProviderError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=str(exc),
+        ) from exc
 
     latency_ms = max(1, int((time.perf_counter() - started) * 1000))
 
