@@ -20,6 +20,7 @@ from app.schemas import (
     KnowledgeSourceDetailOut,
     KnowledgeSourceMoveIn,
     KnowledgeSourceOut,
+    KnowledgeUpdateIn,
     KnowledgeUrlCreateIn,
 )
 from app.services.chunker import chunk_text, extract_text
@@ -250,6 +251,7 @@ async def create_knowledge(
         db.add_all(chunk_rows)
 
         record.chunk_count = len(chunk_rows)
+        record.content = extracted
         record.content_preview = extracted[:240]
         record.content_hash = hashlib.sha256(extracted.encode("utf-8")).hexdigest()
         record.status = "ready"
@@ -271,6 +273,56 @@ async def create_knowledge(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Knowledge ingestion failed: {exc}",
         ) from exc
+
+
+def _reconstruct_content_from_chunks(chunks: list[KnowledgeChunkOut]) -> str:
+    if not chunks:
+        return ""
+    merged = chunks[0].content
+    for chunk in chunks[1:]:
+        nxt = chunk.content
+        if not nxt:
+            continue
+        max_overlap = min(200, len(merged), len(nxt))
+        matched = 0
+        for size in range(max_overlap, 15, -1):
+            if merged.endswith(nxt[:size]) and (size == len(nxt) or nxt[size] in " \n\t"):
+                matched = size
+                break
+        if matched > 0:
+            merged = f"{merged}{nxt[matched:]}"
+        else:
+            merged = f"{merged}\n\n{nxt}"
+    return merged
+
+
+def _build_knowledge_detail_out(
+    record: KnowledgeSourceORM,
+    chunks: list[KnowledgeChunkOut],
+) -> KnowledgeSourceDetailOut:
+    full_content = (
+        record.content
+        if record.content is not None
+        else (_reconstruct_content_from_chunks(chunks) or record.content_preview or "")
+    )
+    return KnowledgeSourceDetailOut(
+        id=record.id,
+        folder_id=record.folder_id,
+        title=record.title,
+        source_type=record.source_type,  # type: ignore[arg-type]
+        source_url=record.source_url,
+        content=full_content,
+        content_preview=record.content_preview,
+        chunk_count=record.chunk_count,
+        status=record.status,  # type: ignore[arg-type]
+        last_synced_at=record.last_synced_at,
+        created_at=record.created_at,
+        content_hash=record.content_hash,
+        embedding_model=record.embedding_model,
+        error_message=record.error_message,
+        updated_at=record.updated_at,
+        chunks=chunks,
+    )
 
 
 def _build_chunk_rows(
@@ -330,6 +382,7 @@ async def _ingest_extracted_page(
 
     synced_at = datetime.now(timezone.utc)
     record.chunk_count = len(chunk_rows)
+    record.content = markdown
     record.content_preview = markdown[:240]
     record.content_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
     record.status = "ready"
@@ -440,6 +493,7 @@ async def sync_knowledge_url(
 
     synced_at = datetime.now(timezone.utc)
     record.chunk_count = len(chunk_rows)
+    record.content = page.markdown
     record.content_preview = page.markdown[:240]
     record.content_hash = hashlib.sha256(page.markdown.encode("utf-8")).hexdigest()
     record.embedding_model = active_embedding_model_name()
@@ -473,23 +527,114 @@ async def get_knowledge_detail(
         KnowledgeChunkOut.model_validate(chunk)
         for chunk in chunks_result.scalars().all()
     ]
-    return KnowledgeSourceDetailOut(
-        id=record.id,
-        folder_id=record.folder_id,
-        title=record.title,
-        source_type=record.source_type,  # type: ignore[arg-type]
-        source_url=record.source_url,
-        content_preview=record.content_preview,
-        chunk_count=record.chunk_count,
-        status=record.status,  # type: ignore[arg-type]
-        last_synced_at=record.last_synced_at,
-        created_at=record.created_at,
-        content_hash=record.content_hash,
-        embedding_model=record.embedding_model,
-        error_message=record.error_message,
-        updated_at=record.updated_at,
-        chunks=chunks,
+    return _build_knowledge_detail_out(record, chunks)
+
+
+@router.patch("/{source_id}", response_model=KnowledgeSourceDetailOut)
+async def update_knowledge(
+    source_id: str,
+    payload: KnowledgeUpdateIn,
+    db: AsyncSession = Depends(get_db),
+) -> KnowledgeSourceDetailOut:
+    record = await db.get(KnowledgeSourceORM, source_id)
+    if record is None or record.workspace_id != settings.default_workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Knowledge source '{source_id}' not found",
+        )
+
+    next_title: str | None = None
+    if payload.title is not None:
+        cleaned_title = payload.title.strip()
+        if not cleaned_title:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Knowledge title cannot be empty",
+            )
+        next_title = cleaned_title
+
+    cleaned_content: str | None = None
+    if payload.content is not None:
+        cleaned_content = payload.content.replace("\r\n", "\n").strip()
+        if not cleaned_content:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Knowledge content cannot be empty",
+            )
+
+    existing_chunks_result = await db.execute(
+        select(KnowledgeChunkORM)
+        .where(KnowledgeChunkORM.source_id == source_id)
+        .order_by(KnowledgeChunkORM.chunk_index.asc())
     )
+    existing_chunks = [
+        KnowledgeChunkOut.model_validate(chunk)
+        for chunk in existing_chunks_result.scalars().all()
+    ]
+    existing_full_content = (
+        record.content
+        if record.content is not None
+        else (_reconstruct_content_from_chunks(existing_chunks) or record.content_preview or "")
+    )
+
+    content_changed = (
+        cleaned_content is not None and cleaned_content != existing_full_content
+    )
+
+    if content_changed and cleaned_content is not None:
+        chunks = chunk_text(cleaned_content)
+        if not chunks:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="No indexable text chunks produced",
+            )
+        try:
+            await db.execute(
+                delete(KnowledgeChunkORM).where(KnowledgeChunkORM.source_id == record.id)
+            )
+            vectors = await embed_texts(chunks, input_type="search_document")
+            chunk_rows = _build_chunk_rows(record.id, chunks, vectors)
+            db.add_all(chunk_rows)
+
+            if next_title is not None:
+                record.title = next_title
+            record.content = cleaned_content
+            record.content_preview = cleaned_content[:240]
+            record.content_hash = hashlib.sha256(cleaned_content.encode("utf-8")).hexdigest()
+            record.chunk_count = len(chunk_rows)
+            record.embedding_model = active_embedding_model_name()
+            record.status = "ready"
+            record.error_message = None
+            record.updated_at = datetime.now(timezone.utc)
+            await db.commit()
+        except HTTPException:
+            await db.rollback()
+            raise
+        except Exception as exc:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Failed to re-index knowledge source: {exc}",
+            ) from exc
+    elif next_title is not None or (cleaned_content is not None and record.content is None):
+        if next_title is not None:
+            record.title = next_title
+        if record.content is None and cleaned_content is not None:
+            record.content = cleaned_content
+        record.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+
+    await db.refresh(record)
+    refreshed_chunks_result = await db.execute(
+        select(KnowledgeChunkORM)
+        .where(KnowledgeChunkORM.source_id == source_id)
+        .order_by(KnowledgeChunkORM.chunk_index.asc())
+    )
+    refreshed_chunks = [
+        KnowledgeChunkOut.model_validate(chunk)
+        for chunk in refreshed_chunks_result.scalars().all()
+    ]
+    return _build_knowledge_detail_out(record, refreshed_chunks)
 
 
 @router.patch("/{source_id}/move", response_model=KnowledgeSourceOut)

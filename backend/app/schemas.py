@@ -118,11 +118,17 @@ KnowledgeSourceResponse = KnowledgeSourceOut
 
 
 class KnowledgeSourceDetailOut(KnowledgeSourceOut):
+    content: str = ""
     content_hash: str | None = None
     embedding_model: str | None = None
     error_message: str | None = None
     updated_at: datetime
     chunks: list[KnowledgeChunkOut] = Field(default_factory=list)
+
+
+class KnowledgeUpdateIn(BaseModel):
+    title: str | None = Field(default=None, min_length=1, max_length=255)
+    content: str | None = None
 
 
 class KnowledgeCreateJson(BaseModel):
@@ -202,6 +208,14 @@ class AgentOut(BaseModel):
     enabled_skill_ids: list[str]
     knowledge_folder_rules: dict[str, bool] = Field(default_factory=dict)
     knowledge_overrides: dict[str, bool] = Field(default_factory=dict)
+    widget_enabled: bool = False
+    widget_key: str | None = None
+    widget_title: str | None = None
+    widget_subtitle: str | None = None
+    widget_accent_color: str = "#216CFD"
+    widget_welcome_message: str | None = None
+    widget_allowed_domains: str | None = None
+    lead_count: int = 0
     created_at: datetime
     updated_at: datetime
 
@@ -324,3 +338,60 @@ class HealthOut(BaseModel):
     status: Literal["ok"]
     database: Literal["connected"]
     pgvector: Literal["enabled"]
+
+
+class AgentWidgetUpdateIn(BaseModel):
+    widget_enabled: bool | None = None
+    widget_title: str | None = Field(default=None, max_length=100)
+    widget_subtitle: str | None = Field(default=None, max_length=160)
+    widget_accent_color: str | None = Field(default=None, max_length=20)
+    widget_welcome_message: str | None = None
+    widget_allowed_domains: str | None = None
+    regenerate_key: bool = False
+
+
+class WidgetConfigOut(BaseModel):
+    enabled: bool
+    title: str
+    subtitle: str
+    accent_color: str
+    welcome_message: str
+
+
+class WidgetChatRequest(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    session_id: str | None = Field(default=None, max_length=128)
+    message: str = Field(min_length=1)
+
+
+class WidgetChatResponse(BaseModel):
+    reply: str
+    session_id: str
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class WidgetLeadCreateIn(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    session_id: str | None = Field(default=None, max_length=128)
+    name: str = Field(min_length=1, max_length=120)
+    contact_info: str = Field(min_length=1, max_length=160)
+    company: str | None = Field(default=None, max_length=160)
+    notes: str | None = None
+
+
+class WidgetLeadCreateOut(BaseModel):
+    status: Literal["ok"] = "ok"
+    id: str
+
+
+class WidgetLeadOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    agent_id: str
+    session_id: str | None = None
+    name: str
+    contact_info: str
+    company: str | None = None
+    notes: str | None = None
+    created_at: datetime

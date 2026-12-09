@@ -2,6 +2,12 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from sqlalchemy import update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.models import KnowledgeSourceORM
+from app.routers import knowledge as knowledge_router
 
 pytestmark = pytest.mark.asyncio
 
@@ -133,6 +139,98 @@ async def test_knowledge_detail_ordered_chunks_and_search(
         by_preview = await client.get(f"/api/knowledge?q=ParagraphOne_{suffix}")
         assert by_preview.status_code == 200
         assert [item["id"] for item in by_preview.json()] == [source_id]
+        assert detail["content"] == long_text.strip()
+    finally:
+        if source_id:
+            await client.delete(f"/api/knowledge/{source_id}")
+
+
+async def test_knowledge_patch_updates_reindexes_and_rolls_back_on_embedding_failure(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    suffix = uuid4().hex[:6]
+    source_id: str | None = None
+
+    async def fake_embed_texts(texts: list[str], input_type: str = "search_document"):
+        assert input_type == "search_document"
+        return [[0.01] * settings.embedding_dim for _ in texts]
+
+    monkeypatch.setattr(knowledge_router, "embed_texts", fake_embed_texts)
+
+    try:
+        initial_content = (
+            f"InitialHeader_{suffix}\n\n"
+            + ("Original paragraph content for retrieval testing. " * 25)
+        ).strip()
+        create_resp = await client.post(
+            "/api/knowledge",
+            json={
+                "title": f"Editable Doc {suffix}",
+                "content": initial_content,
+                "source_type": "text",
+            },
+        )
+        assert create_resp.status_code == 201, create_resp.text
+        source_id = create_resp.json()["id"]
+
+        # Verify legacy fallback when content is NULL in DB joins ordered chunks
+        await db_session.execute(
+            update(KnowledgeSourceORM)
+            .where(KnowledgeSourceORM.id == source_id)
+            .values(content=None)
+        )
+        await db_session.commit()
+        legacy_detail = (await client.get(f"/api/knowledge/{source_id}")).json()
+        assert f"InitialHeader_{suffix}" in legacy_detail["content"]
+        assert "Original paragraph content for retrieval testing." in legacy_detail["content"]
+
+        # Successful PATCH updates title, full content, and replaces chunks
+        updated_content = (
+            f"UpdatedSectionOne_{suffix}\n\n"
+            + ("Brand new section one text for pgvector chunking. " * 22)
+            + f"\n\nUpdatedSectionTwo_{suffix}\n\n"
+            + ("Brand new section two text ensuring multiple chunks. " * 22)
+        ).strip()
+        patch_resp = await client.patch(
+            f"/api/knowledge/{source_id}",
+            json={
+                "title": f"Updated Doc {suffix}",
+                "content": updated_content,
+            },
+        )
+        assert patch_resp.status_code == 200, patch_resp.text
+        patched = patch_resp.json()
+        assert patched["title"] == f"Updated Doc {suffix}"
+        assert patched["content"] == updated_content
+        assert patched["chunk_count"] == len(patched["chunks"])
+        assert patched["chunk_count"] >= 2
+        assert any(f"UpdatedSectionTwo_{suffix}" in c["content"] for c in patched["chunks"])
+        assert not any(f"InitialHeader_{suffix}" in c["content"] for c in patched["chunks"])
+
+        previous_chunk_ids = [c["id"] for c in patched["chunks"]]
+
+        # Failure during embedding rolls back cleanly without wiping existing chunks or content
+        async def failing_embed_texts(texts: list[str], input_type: str = "search_document"):
+            raise RuntimeError("Simulated Bedrock embed failure")
+
+        monkeypatch.setattr(knowledge_router, "embed_texts", failing_embed_texts)
+
+        fail_resp = await client.patch(
+            f"/api/knowledge/{source_id}",
+            json={
+                "title": f"Should Rollback {suffix}",
+                "content": f"Corrupted replacement {suffix}",
+            },
+        )
+        assert fail_resp.status_code == 502
+
+        after_fail = (await client.get(f"/api/knowledge/{source_id}")).json()
+        assert after_fail["title"] == f"Updated Doc {suffix}"
+        assert after_fail["content"] == updated_content
+        assert [c["id"] for c in after_fail["chunks"]] == previous_chunk_ids
+        assert after_fail["status"] == "ready"
     finally:
         if source_id:
             await client.delete(f"/api/knowledge/{source_id}")

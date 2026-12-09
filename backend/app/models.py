@@ -134,6 +134,28 @@ class AgentORM(Base):
         },
     )
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    widget_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    widget_key: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        unique=True,
+        index=True,
+    )
+    widget_title: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    widget_subtitle: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    widget_accent_color: Mapped[str] = mapped_column(
+        String(20),
+        nullable=False,
+        default="#216CFD",
+        server_default=text("'#216CFD'"),
+    )
+    widget_welcome_message: Mapped[str | None] = mapped_column(Text, nullable=True)
+    widget_allowed_domains: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utc_now, onupdate=utc_now
@@ -229,6 +251,7 @@ class KnowledgeSourceORM(Base):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
     source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    content: Mapped[str | None] = mapped_column(Text, nullable=True)
     content_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
@@ -452,3 +475,29 @@ class MessageORM(Base):
     model_used: Mapped[str | None] = mapped_column(String(255), nullable=True)
     latency_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
+
+
+class WidgetLeadORM(Base):
+    __tablename__ = "widget_leads"
+    __table_args__ = (
+        Index("ix_widget_leads_agent_created", "agent_id", desc("created_at")),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    agent_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("agents.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    session_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    contact_info: Mapped[str] = mapped_column(String(160), nullable=False)
+    company: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )

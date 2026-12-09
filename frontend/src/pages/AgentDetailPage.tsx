@@ -4,11 +4,13 @@ import {
   BookOpen,
   Check,
   Cpu,
+  Globe,
   MessageSquare,
   Pencil,
   Plug,
   SlidersHorizontal,
   Terminal,
+  Users,
 } from "lucide-react";
 import {
   Link,
@@ -21,6 +23,8 @@ import { Tooltip } from "../components/Tooltip";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
 import { DangerZone } from "../components/ui/DangerZone";
+import { AgentEmbedTab } from "../components/agents/AgentEmbedTab";
+import { AgentLeadsTab } from "../components/agents/AgentLeadsTab";
 import { AgentOverviewTab } from "../components/agents/AgentOverviewTab";
 import { KnowledgeTab } from "../components/agents/KnowledgeTab";
 import { McpTab } from "../components/agents/McpTab";
@@ -35,6 +39,7 @@ import type {
   ModelConfig,
   PersonalityPreset,
   Skill,
+  WidgetLead,
 } from "../types/kaio";
 import {
   formatDateTime,
@@ -46,9 +51,9 @@ import {
   getDescendantFolderIds,
 } from "../utils/knowledgeTree";
 
-type DetailTab = "overview" | "prompt" | "knowledge" | "skills" | "mcp";
+type DetailTab = "overview" | "prompt" | "knowledge" | "skills" | "channels" | "leads" | "mcp";
 
-const VALID_TABS: DetailTab[] = ["overview", "prompt", "knowledge", "skills", "mcp"];
+const VALID_TABS: DetailTab[] = ["overview", "prompt", "knowledge", "skills", "channels", "leads", "mcp"];
 
 const TABS: {
   id: DetailTab;
@@ -59,6 +64,8 @@ const TABS: {
   { id: "prompt", label: "System prompt", icon: MessageSquare },
   { id: "knowledge", label: "Knowledge", icon: BookOpen },
   { id: "skills", label: "Skills", icon: SlidersHorizontal },
+  { id: "channels", label: "Embed / Channels", icon: Globe },
+  { id: "leads", label: "Leads", icon: Users },
   { id: "mcp", label: "MCP servers", icon: Plug },
 ];
 
@@ -87,6 +94,9 @@ export function AgentDetailPage() {
   const [knowledgeSources, setKnowledgeSources] = useState<KnowledgeSource[]>([]);
   const [knowledgeFolders, setKnowledgeFolders] = useState<KnowledgeFolder[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
+  const [leads, setLeads] = useState<WidgetLead[]>([]);
+  const [leadsLoading, setLeadsLoading] = useState(false);
+  const [leadsError, setLeadsError] = useState<string | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
   const stateTab = (location.state as { activeTab?: DetailTab } | null)?.activeTab;
@@ -123,13 +133,14 @@ export function AgentDetailPage() {
     setIsCompact(false);
 
     try {
-      const [agentData, modelList, knowledgeList, folderList, skillList] =
+      const [agentData, modelList, knowledgeList, folderList, skillList, leadList] =
         await Promise.all([
           api.getAgent(id),
           api.getModels(true),
           api.getKnowledge(),
           api.getKnowledgeFolders(),
           api.getSkills(),
+          api.getAgentLeads(id),
         ]);
       setSavedAgent(agentData);
       setDraft(agentData);
@@ -137,6 +148,7 @@ export function AgentDetailPage() {
       setKnowledgeSources(knowledgeList);
       setKnowledgeFolders(folderList);
       setSkills(skillList);
+      setLeads(leadList);
     } catch (err) {
       setError(
         err instanceof Error ? err.message : "Failed to load agent configuration."
@@ -228,10 +240,29 @@ export function AgentDetailPage() {
     setUnsavedModalOpen(true);
   }
 
+  const refreshLeads = useCallback(async () => {
+    if (!id) return;
+    setLeadsLoading(true);
+    setLeadsError(null);
+    try {
+      const nextLeads = await api.getAgentLeads(id);
+      setLeads(nextLeads);
+    } catch (err) {
+      setLeadsError(
+        err instanceof Error ? err.message : "Failed to load leads."
+      );
+    } finally {
+      setLeadsLoading(false);
+    }
+  }, [id]);
+
   function handleSelectTab(nextTab: DetailTab) {
     if (nextTab === activeTab) return;
     guardLocalAction(() => {
       setSearchParams({ tab: nextTab }, { replace: true });
+      if (nextTab === "leads") {
+        void refreshLeads();
+      }
     });
   }
 
@@ -804,6 +835,11 @@ export function AgentDetailPage() {
                         aria-hidden="true"
                       />
                       {tab.label}
+                      {tab.id === "leads" && (
+                        <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                          {leads.length}
+                        </span>
+                      )}
                     </button>
                   );
                 })}
@@ -866,6 +902,25 @@ export function AgentDetailPage() {
                     void handleToggleSkill(skillId, enabled)
                   }
                   onEditSkill={handleEditSkill}
+                />
+              )}
+
+              {activeTab === "channels" && (
+                <AgentEmbedTab
+                  agent={draft}
+                  onAgentUpdated={(updated) => {
+                    setSavedAgent(updated);
+                    setDraft(updated);
+                  }}
+                />
+              )}
+
+              {activeTab === "leads" && (
+                <AgentLeadsTab
+                  leads={leads}
+                  loading={leadsLoading}
+                  error={leadsError}
+                  onRefresh={() => void refreshLeads()}
                 />
               )}
 

@@ -12,6 +12,7 @@ import type {
   Agent,
   AgentFolderToggleResult,
   AgentToggleResult,
+  AgentWidgetPayload,
   ChatRequest,
   ChatResponse,
   Conversation,
@@ -23,6 +24,7 @@ import type {
   ModelConfig,
   PersonalityPreset,
   Skill,
+  WidgetLead,
 } from "../types/kaio";
 import { toKebabSlug } from "../utils/format";
 import {
@@ -166,6 +168,21 @@ export interface SaveModelPayload {
   supports_vision: boolean;
   supports_temperature?: boolean;
   is_active: boolean;
+}
+
+const mockKnowledgeContent = new Map<string, string>();
+const mockKnowledgeUpdatedAt = new Map<string, string>();
+const mockWidgetLeads: WidgetLead[] = [];
+
+export function getWidgetScriptOrigin(): string {
+  try {
+    if (API_BASE_URL.startsWith("http://") || API_BASE_URL.startsWith("https://")) {
+      return new URL(API_BASE_URL).origin;
+    }
+  } catch {
+    // Fall back to current origin
+  }
+  return typeof window !== "undefined" ? window.location.origin : "http://localhost:8000";
 }
 
 const PERSONALITY_PREFIX: Record<PersonalityPreset, string> = {
@@ -426,18 +443,72 @@ export const api = {
     if (!found) {
       throw new Error(`Knowledge source '${sourceId}' not found`);
     }
+    const fullContent =
+      mockKnowledgeContent.get(found.id) ?? found.content_preview;
     return {
       ...structuredClone(found),
+      content: fullContent,
       content_hash: null,
       embedding_model: "local/mock",
       error_message: null,
-      updated_at: found.created_at,
+      updated_at: mockKnowledgeUpdatedAt.get(found.id) ?? found.created_at,
       chunks: [
         {
           id: `kc_${found.id}_0`,
           chunk_index: 0,
-          content: found.content_preview,
-          token_count: found.content_preview.split(/\s+/).filter(Boolean).length,
+          content: fullContent,
+          token_count: fullContent.split(/\s+/).filter(Boolean).length,
+        },
+      ],
+    };
+  },
+
+  async updateKnowledgeSource(
+    sourceId: string,
+    payload: { title?: string; content?: string }
+  ): Promise<KnowledgeSourceDetail> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeSourceDetail>(`/api/knowledge/${sourceId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait(120);
+    const index = store.knowledge.findIndex((item) => item.id === sourceId);
+    if (index === -1) {
+      throw new Error(`Knowledge source '${sourceId}' not found`);
+    }
+    const existing = store.knowledge[index];
+    const nextTitle = payload.title?.trim() || existing.title;
+    const nextContent =
+      payload.content !== undefined
+        ? payload.content.trim()
+        : (mockKnowledgeContent.get(sourceId) ?? existing.content_preview);
+    const now = new Date().toISOString();
+    mockKnowledgeContent.set(sourceId, nextContent);
+    mockKnowledgeUpdatedAt.set(sourceId, now);
+    const nextChunkCount = Math.max(1, Math.ceil(nextContent.length / 800));
+    const updatedSource: KnowledgeSource = {
+      ...existing,
+      title: nextTitle,
+      content_preview: nextContent.slice(0, 240),
+      chunk_count: nextChunkCount,
+      status: "ready",
+    };
+    store.knowledge[index] = updatedSource;
+    return {
+      ...structuredClone(updatedSource),
+      content: nextContent,
+      content_hash: null,
+      embedding_model: "local/mock",
+      error_message: null,
+      updated_at: now,
+      chunks: [
+        {
+          id: `kc_${sourceId}_0`,
+          chunk_index: 0,
+          content: nextContent,
+          token_count: nextContent.split(/\s+/).filter(Boolean).length,
         },
       ],
     };
@@ -1164,5 +1235,63 @@ export const api = {
       latency_ms: latency,
       created_at: assistantNow,
     };
+  },
+
+  async updateAgentWidget(
+    agentId: string,
+    payload: AgentWidgetPayload
+  ): Promise<Agent> {
+    if (!USE_MOCKS) {
+      return requestJson<Agent>(`/api/agents/${agentId}/widget`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait(80);
+    const index = store.agents.findIndex((item) => item.id === agentId);
+    if (index === -1) {
+      throw new Error(`Agent not found: ${agentId}`);
+    }
+    const current = store.agents[index];
+    const nextKey =
+      payload.regenerate_key || !current.widget_key
+        ? `pk_live_${Math.random().toString(16).slice(2, 14)}${Date.now().toString(16)}`
+        : current.widget_key;
+    const updated: Agent = {
+      ...current,
+      widget_enabled: payload.widget_enabled ?? current.widget_enabled ?? false,
+      widget_key: nextKey,
+      widget_title:
+        payload.widget_title !== undefined
+          ? payload.widget_title
+          : current.widget_title,
+      widget_subtitle:
+        payload.widget_subtitle !== undefined
+          ? payload.widget_subtitle
+          : current.widget_subtitle,
+      widget_accent_color:
+        payload.widget_accent_color ?? current.widget_accent_color ?? "#216CFD",
+      widget_welcome_message:
+        payload.widget_welcome_message !== undefined
+          ? payload.widget_welcome_message
+          : current.widget_welcome_message,
+      widget_allowed_domains:
+        payload.widget_allowed_domains !== undefined
+          ? payload.widget_allowed_domains
+          : current.widget_allowed_domains,
+      updated_at: new Date().toISOString(),
+    };
+    store.agents[index] = updated;
+    return syncMockAgentKnowledge(structuredClone(updated));
+  },
+
+  async getAgentLeads(agentId: string): Promise<WidgetLead[]> {
+    if (!USE_MOCKS) {
+      return requestJson<WidgetLead[]>(`/api/agents/${agentId}/leads`);
+    }
+    await wait(60);
+    return structuredClone(
+      mockWidgetLeads.filter((lead) => lead.agent_id === agentId)
+    );
   },
 };

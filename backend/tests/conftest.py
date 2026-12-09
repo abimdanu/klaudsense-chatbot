@@ -17,6 +17,7 @@ from app.models import (
     KnowledgeSourceORM,
     ModelConfigORM,
     SkillORM,
+    WidgetLeadORM,
 )
 
 
@@ -28,6 +29,7 @@ class _DbBaseline:
     folder_ids: set[str]
     skill_ids: set[str]
     model_ids: set[str]
+    lead_ids: set[str]
 
 
 async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
@@ -37,6 +39,7 @@ async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
     folder_ids = set((await session.execute(select(KnowledgeFolderORM.id))).scalars().all())
     skill_ids = set((await session.execute(select(SkillORM.id))).scalars().all())
     model_ids = set((await session.execute(select(ModelConfigORM.id))).scalars().all())
+    lead_ids = set((await session.execute(select(WidgetLeadORM.id))).scalars().all())
     return _DbBaseline(
         conversation_ids=conv_ids,
         agent_ids=agent_ids,
@@ -44,6 +47,7 @@ async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
         folder_ids=folder_ids,
         skill_ids=skill_ids,
         model_ids=model_ids,
+        lead_ids=lead_ids,
     )
 
 
@@ -51,6 +55,10 @@ async def _cleanup_since_baseline(
     session: AsyncSession, baseline: _DbBaseline
 ) -> None:
     # Remove test-created records in reverse FK order (conversations -> agents -> sources -> leaf-to-root folders -> skills).
+    new_lead_ids = set((await session.execute(select(WidgetLeadORM.id))).scalars().all()) - baseline.lead_ids
+    if new_lead_ids:
+        await session.execute(delete(WidgetLeadORM).where(WidgetLeadORM.id.in_(new_lead_ids)))
+
     new_conv_ids = set((await session.execute(select(ConversationORM.id))).scalars().all()) - baseline.conversation_ids
     new_agent_ids = set((await session.execute(select(AgentORM.id))).scalars().all()) - baseline.agent_ids
     if new_conv_ids or new_agent_ids:

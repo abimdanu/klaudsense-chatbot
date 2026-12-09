@@ -2,9 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ArrowLeft,
   BookOpen,
+  Check,
+  Copy,
   FileText,
   Folder,
   Layers,
+  Loader2,
+  Pencil,
   RefreshCw,
   Trash2,
 } from "lucide-react";
@@ -13,7 +17,7 @@ import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { api } from "../lib/api";
 import type { KnowledgeFolder, KnowledgeSourceDetail } from "../types/kaio";
-import { formatDateTime } from "../utils/format";
+import { formatDateTime, formatWordCharCount } from "../utils/format";
 import { getFolderOptions } from "../utils/knowledgeTree";
 
 type KnowledgeDetailTab = "overview" | "metadata" | "chunks";
@@ -47,12 +51,21 @@ export function KnowledgeDetailPage() {
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadDetail = useCallback(async () => {
+  const [isEditing, setIsEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState("");
+  const [editContent, setEditContent] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const loadDetail = useCallback(async (showSpinner = true) => {
     if (!sourceId) {
       setLoading(false);
       return;
     }
-    setLoading(true);
+    if (showSpinner) {
+      setLoading(true);
+    }
     setError(null);
     try {
       const [sourceDetail, folderList] = await Promise.all([
@@ -66,13 +79,28 @@ export function KnowledgeDetailPage() {
         err instanceof Error ? err.message : "Failed to load knowledge source."
       );
     } finally {
-      setLoading(false);
+      if (showSpinner) {
+        setLoading(false);
+      }
     }
   }, [sourceId]);
 
   useEffect(() => {
-    void loadDetail();
+    setIsEditing(false);
+    setSaveError(null);
+    void loadDetail(true);
   }, [loadDetail]);
+
+  const fullContent = useMemo(() => {
+    if (!detail) return "";
+    if (detail.content !== undefined && detail.content !== null) {
+      return detail.content;
+    }
+    if (detail.chunks.length > 0) {
+      return detail.chunks.map((c) => c.content).join("\n\n");
+    }
+    return detail.content_preview || "";
+  }, [detail]);
 
   const folderLabel = useMemo(() => {
     if (!detail?.folder_id) return "Root (No folder)";
@@ -96,6 +124,65 @@ export function KnowledgeDetailPage() {
       await loadDetail();
     } finally {
       setSyncing(false);
+    }
+  }
+
+  async function handleCopyContent() {
+    if (!fullContent) return;
+    try {
+      await navigator.clipboard.writeText(fullContent);
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Clipboard write requires secure context or permission
+    }
+  }
+
+  function handleStartEdit() {
+    if (!detail) return;
+    setEditTitle(detail.title);
+    setEditContent(fullContent);
+    setSaveError(null);
+    setIsEditing(true);
+  }
+
+  function handleCancelEdit() {
+    if (saving) return;
+    setIsEditing(false);
+    setSaveError(null);
+  }
+
+  async function handleSaveEdit(event: React.FormEvent) {
+    event.preventDefault();
+    if (!detail || saving) return;
+
+    const trimmedTitle = editTitle.trim();
+    const trimmedContent = editContent.trim();
+    if (!trimmedTitle) {
+      setSaveError("Title is required.");
+      return;
+    }
+    if (!trimmedContent) {
+      setSaveError("Content cannot be empty.");
+      return;
+    }
+
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const updated = await api.updateKnowledgeSource(detail.id, {
+        title: trimmedTitle,
+        content: editContent,
+      });
+      setDetail(updated);
+      setIsEditing(false);
+      await loadDetail(false);
+    } catch (err) {
+      setSaveError(
+        err instanceof Error ? err.message : "Failed to save knowledge source."
+      );
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -193,7 +280,7 @@ export function KnowledgeDetailPage() {
                   <button
                     type="button"
                     onClick={() => void handleSync()}
-                    disabled={syncing || deleting}
+                    disabled={syncing || deleting || saving}
                     className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-outline bg-card px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated disabled:opacity-50"
                   >
                     <RefreshCw
@@ -208,7 +295,7 @@ export function KnowledgeDetailPage() {
                 <button
                   type="button"
                   onClick={() => setDeleteModalOpen(true)}
-                  disabled={deleting || syncing}
+                  disabled={deleting || syncing || saving}
                   className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-3 text-[13px] font-medium ${DELETE_ICON_BTN_CLASS}`}
                 >
                   <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -269,7 +356,7 @@ export function KnowledgeDetailPage() {
 
             {activeTab === "overview" && (
               <div className="space-y-4">
-                <section className="rounded-lg border border-outline bg-card p-4 space-y-3">
+                <section className="rounded-lg border border-outline bg-card p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2 border-b border-outline pb-3">
                     <div className="flex items-center gap-2 text-xs text-ink-muted">
                       <Folder className="h-3.5 w-3.5 text-primary" strokeWidth={1.5} />
@@ -283,14 +370,144 @@ export function KnowledgeDetailPage() {
                     </span>
                   </div>
 
-                  <div>
-                    <p className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
-                      Content Preview
-                    </p>
-                    <p className="mt-2 whitespace-pre-wrap rounded-md border border-outline bg-surface p-3.5 font-mono text-xs leading-5 text-ink">
-                      {detail.content_preview || "No content preview recorded."}
-                    </p>
-                  </div>
+                  {!isEditing ? (
+                    <div className="space-y-3">
+                      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-mono text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
+                            Document Content
+                          </span>
+                          <span className="text-[#4B5565]" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            {formatWordCharCount(fullContent)} · Updated{" "}
+                            {formatDateTime(detail.updated_at)}
+                          </span>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopyContent()}
+                            disabled={!fullContent}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#23293D] bg-[#0B0E17] px-2.5 text-xs font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated disabled:opacity-50"
+                          >
+                            {copied ? (
+                              <Check
+                                className="h-3.5 w-3.5 text-success"
+                                strokeWidth={1.5}
+                                aria-hidden="true"
+                              />
+                            ) : (
+                              <Copy
+                                className="h-3.5 w-3.5 text-ink-muted"
+                                strokeWidth={1.5}
+                                aria-hidden="true"
+                              />
+                            )}
+                            {copied ? "Copied" : "Copy"}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={handleStartEdit}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-md border border-[#23293D] bg-[#0B0E17] px-2.5 text-xs font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
+                          >
+                            <Pencil
+                              className="h-3.5 w-3.5 text-ink-muted"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                            Edit
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="rounded-md border border-[#23293D] bg-[#0B0E17] p-4 font-mono text-xs leading-6 text-ink whitespace-pre-wrap break-words">
+                        {fullContent || "No content recorded."}
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={(e) => void handleSaveEdit(e)} className="space-y-4">
+                      <div>
+                        <label
+                          htmlFor="knowledge-edit-title"
+                          className="block text-[13px] font-medium text-ink"
+                        >
+                          Title
+                        </label>
+                        <input
+                          id="knowledge-edit-title"
+                          type="text"
+                          value={editTitle}
+                          onChange={(e) => setEditTitle(e.target.value)}
+                          disabled={saving}
+                          placeholder="Knowledge source title"
+                          className="mt-1.5 h-9 w-full rounded-md border border-[#23293D] bg-[#090B11] px-3 text-[13px] text-ink placeholder-ink-muted focus:border-primary focus:outline-none disabled:opacity-60"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
+                            htmlFor="knowledge-edit-content"
+                            className="block text-[13px] font-medium text-ink"
+                          >
+                            Content (Markdown / Plain Text)
+                          </label>
+                          <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                            {formatWordCharCount(editContent)}
+                          </span>
+                        </div>
+                        <textarea
+                          id="knowledge-edit-content"
+                          value={editContent}
+                          onChange={(e) => setEditContent(e.target.value)}
+                          disabled={saving}
+                          placeholder="Paste or edit full document content..."
+                          className="mt-1.5 min-h-[420px] w-full resize-y rounded-md border border-[#23293D] bg-[#090B11] p-4 font-mono text-xs leading-6 text-ink placeholder-ink-muted focus:border-primary focus:outline-none disabled:opacity-60"
+                        />
+                        <p className="mt-1.5 text-xs text-slate-400">
+                          Saving changes will automatically re-chunk and re-index this knowledge source for AI retrieval.
+                        </p>
+                      </div>
+
+                      {saveError && (
+                        <div
+                          role="alert"
+                          className="rounded-md border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-300"
+                        >
+                          {saveError}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-end gap-2.5 border-t border-[#23293D] pt-4">
+                        <button
+                          type="button"
+                          onClick={handleCancelEdit}
+                          disabled={saving}
+                          className="h-9 rounded-md border border-[#23293D] bg-[#171B28] px-3.5 text-[13px] font-medium text-ink transition-colors hover:border-[#2E3650] disabled:opacity-50"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="submit"
+                          disabled={saving}
+                          className="btn-brand inline-flex h-9 items-center gap-2 rounded-md px-4 text-[13px] font-medium disabled:opacity-60"
+                        >
+                          {saving && (
+                            <Loader2
+                              className="h-3.5 w-3.5 animate-spin"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          )}
+                          {saving ? "Saving & Re-indexing..." : "Save & Re-index"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
                 </section>
               </div>
             )}

@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+import re
+import secrets
 from uuid import uuid4
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
@@ -17,6 +19,7 @@ from app.models import (
     KnowledgeSourceORM,
     ModelConfigORM,
     SkillORM,
+    WidgetLeadORM,
 )
 from app.services.folder_service import (
     get_agents_effective_source_ids,
@@ -31,9 +34,24 @@ from app.schemas import (
     AgentOut,
     AgentSkillToggleOut,
     AgentUpdate,
+    AgentWidgetUpdateIn,
+    WidgetLeadOut,
 )
 
 router = APIRouter(prefix="/agents", tags=["agents"])
+
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _generate_widget_key() -> str:
+    return f"pk_live_{secrets.token_hex(12)}"
+
+
+def _normalize_accent_color(value: str | None) -> str:
+    cleaned = (value or "").strip()
+    if _HEX_COLOR_RE.match(cleaned):
+        return cleaned.upper()
+    return "#216CFD"
 
 
 def _normalize_temperature(preset: str, value: float | None) -> float | None:
@@ -65,7 +83,11 @@ async def _get_active_agent(agent_id: str, db: AsyncSession) -> AgentORM | None:
     return result.scalar_one_or_none()
 
 
-def _build_agent_out(agent: AgentORM, effective_knowledge_ids: list[str]) -> AgentOut:
+def _build_agent_out(
+    agent: AgentORM,
+    effective_knowledge_ids: list[str],
+    lead_count: int = 0,
+) -> AgentOut:
     ordered_skills = sorted(agent.skill_links, key=lambda link: link.position)
     return AgentOut(
         id=agent.id,
@@ -83,6 +105,14 @@ def _build_agent_out(agent: AgentORM, effective_knowledge_ids: list[str]) -> Age
         enabled_skill_ids=[link.skill_id for link in ordered_skills],
         knowledge_folder_rules={link.folder_id: link.is_enabled for link in agent.folder_links},
         knowledge_overrides={link.source_id: link.is_enabled for link in agent.knowledge_links},
+        widget_enabled=bool(agent.widget_enabled),
+        widget_key=agent.widget_key,
+        widget_title=agent.widget_title,
+        widget_subtitle=agent.widget_subtitle,
+        widget_accent_color=agent.widget_accent_color or "#216CFD",
+        widget_welcome_message=agent.widget_welcome_message,
+        widget_allowed_domains=agent.widget_allowed_domains,
+        lead_count=lead_count,
         created_at=agent.created_at,
         updated_at=agent.updated_at,
     )
@@ -91,13 +121,26 @@ def _build_agent_out(agent: AgentORM, effective_knowledge_ids: list[str]) -> Age
 async def serialize_agents(agents: list[AgentORM], db: AsyncSession) -> list[AgentOut]:
     if not agents:
         return []
+    agent_ids = [agent.id for agent in agents]
     effective_map = await get_agents_effective_source_ids(
         db=db,
         workspace_id=settings.default_workspace_id,
-        agent_ids=[agent.id for agent in agents],
+        agent_ids=agent_ids,
     )
+    lead_rows = (
+        await db.execute(
+            select(WidgetLeadORM.agent_id, func.count(WidgetLeadORM.id))
+            .where(WidgetLeadORM.agent_id.in_(agent_ids))
+            .group_by(WidgetLeadORM.agent_id)
+        )
+    ).all()
+    lead_counts = {str(row[0]): int(row[1]) for row in lead_rows}
     return [
-        _build_agent_out(agent, effective_map.get(agent.id, []))
+        _build_agent_out(
+            agent,
+            effective_map.get(agent.id, []),
+            lead_count=lead_counts.get(agent.id, 0),
+        )
         for agent in agents
     ]
 
@@ -237,6 +280,9 @@ async def create_agent(
         system_prompt=payload.system_prompt
         or "You are a helpful technical assistant configured in Kaio. Answer clearly using verified workspace knowledge.",
         behaviors=payload.behaviors.model_dump(),
+        widget_enabled=False,
+        widget_key=_generate_widget_key(),
+        widget_accent_color="#216CFD",
         created_at=now,
         updated_at=now,
     )
@@ -554,3 +600,63 @@ async def toggle_agent_skill(
         skill_id=skill_id,
         is_enabled=target_enabled,
     )
+
+
+@router.patch("/{agent_id}/widget", response_model=AgentOut)
+async def update_agent_widget(
+    agent_id: str,
+    payload: AgentWidgetUpdateIn,
+    db: AsyncSession = Depends(get_db),
+) -> AgentOut:
+    agent = await _get_active_agent(agent_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+
+    updates = payload.model_dump(exclude_unset=True)
+    if "widget_enabled" in updates and updates["widget_enabled"] is not None:
+        agent.widget_enabled = bool(updates["widget_enabled"])
+    if "widget_title" in updates:
+        raw_title = (updates["widget_title"] or "").strip()
+        agent.widget_title = raw_title or None
+    if "widget_subtitle" in updates:
+        raw_sub = (updates["widget_subtitle"] or "").strip()
+        agent.widget_subtitle = raw_sub or None
+    if "widget_accent_color" in updates:
+        agent.widget_accent_color = _normalize_accent_color(updates["widget_accent_color"])
+    if "widget_welcome_message" in updates:
+        raw_welcome = (updates["widget_welcome_message"] or "").strip()
+        agent.widget_welcome_message = raw_welcome or None
+    if "widget_allowed_domains" in updates:
+        raw_domains = (updates["widget_allowed_domains"] or "").strip()
+        agent.widget_allowed_domains = raw_domains or None
+
+    if payload.regenerate_key or not agent.widget_key:
+        agent.widget_key = _generate_widget_key()
+
+    agent.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(agent)
+    return await serialize_agent(agent, db)
+
+
+@router.get("/{agent_id}/leads", response_model=list[WidgetLeadOut])
+async def list_agent_leads(
+    agent_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> list[WidgetLeadORM]:
+    agent = await _get_active_agent(agent_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+
+    result = await db.execute(
+        select(WidgetLeadORM)
+        .where(WidgetLeadORM.agent_id == agent_id)
+        .order_by(WidgetLeadORM.created_at.desc())
+    )
+    return list(result.scalars().all())

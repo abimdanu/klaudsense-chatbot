@@ -64,6 +64,7 @@ export interface KnowledgeSource {
 }
 
 export interface KnowledgeSourceDetail extends KnowledgeSource {
+  content?: string;
   content_hash?: string | null;
   embedding_model?: string | null;
   error_message?: string | null;
@@ -125,8 +126,37 @@ export interface Agent {
   enabled_skill_ids: string[];
   knowledge_folder_rules?: Record<string, boolean>;
   knowledge_overrides?: Record<string, boolean>;
+  widget_enabled?: boolean;
+  widget_key?: string | null;
+  widget_title?: string | null;
+  widget_subtitle?: string | null;
+  widget_accent_color?: string;
+  widget_welcome_message?: string | null;
+  widget_allowed_domains?: string | null;
+  lead_count?: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface AgentWidgetPayload {
+  widget_enabled?: boolean;
+  widget_title?: string | null;
+  widget_subtitle?: string | null;
+  widget_accent_color?: string;
+  widget_welcome_message?: string | null;
+  widget_allowed_domains?: string | null;
+  regenerate_key?: boolean;
+}
+
+export interface WidgetLead {
+  id: string;
+  agent_id: string;
+  session_id?: string | null;
+  name: string;
+  contact_info: string;
+  company?: string | null;
+  notes?: string | null;
+  created_at: string;
 }
 
 export interface Message {
