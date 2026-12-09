@@ -59,7 +59,9 @@ export function AgentCard({ agent }: AgentCardProps) {
         </span>
         <span className="text-ink-muted">
           KNOWLEDGE <span className="text-[#4B5565]">·</span>{" "}
-          <span className="text-ink">{agent.enabled_knowledge_ids.length}</span>
+          <span className="text-ink">
+            {agent.knowledge_count ?? agent.enabled_knowledge_ids.length}
+          </span>
         </span>
         <span className="text-ink-muted">
           SKILLS <span className="text-[#4B5565]">·</span>{" "}

@@ -6,7 +6,13 @@ import {
   FileText,
   SlidersHorizontal,
 } from "lucide-react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { SkillLinkedAgentsTab } from "../components/skills/SkillLinkedAgentsTab";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
@@ -32,12 +38,29 @@ const TABS: {
 export function SkillDetailPage() {
   const { skillId } = useParams<{ skillId: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { registerGuard } = useUnsavedNavigationGuard();
 
   const rawTab = searchParams.get("tab") as SkillDetailTab | null;
   const activeTab: SkillDetailTab =
     rawTab && VALID_TABS.includes(rawTab) ? rawTab : "overview";
+
+  const locationState = location.state as {
+    fromAgentName?: string;
+    returnTo?: string;
+  } | null;
+  const rawReturnTo =
+    searchParams.get("returnTo") ?? locationState?.returnTo ?? null;
+  const safeReturnTo =
+    rawReturnTo && rawReturnTo.startsWith("/agents/") ? rawReturnTo : null;
+  const backTarget = safeReturnTo ?? "/skills";
+
+  const returnAgentId = useMemo(() => {
+    if (!safeReturnTo) return null;
+    const match = /^\/agents\/([^/?#]+)/.exec(safeReturnTo);
+    return match ? match[1] : null;
+  }, [safeReturnTo]);
 
   const [savedSkill, setSavedSkill] = useState<Skill | null>(null);
   const [draft, setDraft] = useState<Skill | null>(null);
@@ -136,13 +159,20 @@ export function SkillDetailPage() {
   function handleSelectTab(nextTab: SkillDetailTab) {
     if (nextTab === activeTab) return;
     guardLocalAction(() => {
-      setSearchParams({ tab: nextTab }, { replace: true });
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.set("tab", nextTab);
+      setSearchParams(nextParams, { replace: true, state: location.state });
     });
   }
 
-  function handleBackToSkills(event: React.MouseEvent<HTMLAnchorElement>) {
+  function handleBackToOrigin(event: React.MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
-    guardLocalAction(() => navigate("/skills"));
+    guardLocalAction(() =>
+      navigate(
+        backTarget,
+        safeReturnTo ? { state: { activeTab: "skills" } } : undefined
+      )
+    );
   }
 
   function updateDraft(patch: Partial<Pick<Skill, "name" | "description" | "instructions">>) {
@@ -262,6 +292,16 @@ export function SkillDetailPage() {
     }
   }
 
+  const returnAgentName =
+    locationState?.fromAgentName?.trim() ||
+    (returnAgentId
+      ? agents.find((agent) => agent.id === returnAgentId)?.name
+      : undefined);
+
+  const backLabel = safeReturnTo
+    ? `Back to ${returnAgentName || "Agent"}`
+    : "Back to Skills";
+
   const saveDisabled = !hasUnsavedChanges || saving || deleting;
 
   return (
@@ -269,12 +309,12 @@ export function SkillDetailPage() {
       <div className="mx-auto w-full max-w-6xl space-y-4">
         <div>
           <Link
-            to="/skills"
-            onClick={handleBackToSkills}
+            to={backTarget}
+            onClick={handleBackToOrigin}
             className="inline-flex items-center gap-1.5 text-[13px] font-medium text-ink-muted transition-colors duration-100 hover:text-ink"
           >
             <ArrowLeft className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-            Back to Skills
+            {backLabel}
           </Link>
         </div>
 

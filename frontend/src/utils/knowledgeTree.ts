@@ -198,3 +198,47 @@ export function resolveEffectiveSourceState(
     mode: "default_off",
   };
 }
+
+export function computeEffectiveKnowledgeIds(
+  sources: KnowledgeSource[],
+  folders: KnowledgeFolder[],
+  docOverrides: Record<string, boolean>,
+  folderRules: Record<string, boolean>
+): string[] {
+  const folderById = new Map(folders.map((folder) => [folder.id, folder]));
+  return sources
+    .filter(
+      (source) =>
+        resolveEffectiveSourceState(source, docOverrides, folderRules, folderById)
+          .enabled
+    )
+    .map((source) => source.id);
+}
+
+export function collectEnabledCountsByFolder(
+  roots: FolderTreeNode[],
+  docOverrides: Record<string, boolean>,
+  folderRules: Record<string, boolean>,
+  folderById: Map<string, KnowledgeFolder>
+): Map<string, number> {
+  const counts = new Map<string, number>();
+
+  function walk(node: FolderTreeNode): number {
+    let enabledHere = 0;
+    for (const doc of node.docs) {
+      if (resolveEffectiveSourceState(doc, docOverrides, folderRules, folderById).enabled) {
+        enabledHere += 1;
+      }
+    }
+    for (const child of node.children) {
+      enabledHere += walk(child);
+    }
+    counts.set(node.folder.id, enabledHere);
+    return enabledHere;
+  }
+
+  for (const root of roots) {
+    walk(root);
+  }
+  return counts;
+}

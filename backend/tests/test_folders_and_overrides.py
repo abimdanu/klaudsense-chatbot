@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models import AgentKnowledgeFolderORM, AgentKnowledgeORM, KnowledgeFolderORM
 from app.services.folder_service import get_agent_effective_source_ids
+from app.services.retriever import retrieve_agent_context
 
 pytestmark = pytest.mark.asyncio
 
@@ -269,5 +270,168 @@ async def test_move_document_preserves_agent_knowledge_and_folder_precedence(
         if source_id:
             await client.delete(f"/api/knowledge/{source_id}")
         for fid in (folder_child_id, folder_b_id, folder_a_id):
+            if fid:
+                await client.delete(f"/api/knowledge/folders/{fid}")
+
+
+async def test_agent_knowledge_count_and_folder_equivalence(
+    client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    suffix = uuid4().hex[:6]
+    marker = f"CountEquiv_{suffix}"
+    parent_folder_id: str | None = None
+    child_folder_id: str | None = None
+    empty_folder_id: str | None = None
+    doc_ids: list[str] = []
+    agent_folder_id: str | None = None
+    agent_docs_id: str | None = None
+
+    try:
+        parent_folder = await _create_folder(client, f"CountParent-{suffix}")
+        parent_folder_id = parent_folder["id"]
+        child_folder = await _create_folder(
+            client, f"CountChild-{suffix}", parent_id=parent_folder_id
+        )
+        child_folder_id = child_folder["id"]
+        empty_folder = await _create_folder(client, f"EmptyDir-{suffix}")
+        empty_folder_id = empty_folder["id"]
+
+        for title, folder_id in (
+            (f"ParentDoc-{suffix}", parent_folder_id),
+            (f"ChildDoc-{suffix}", child_folder_id),
+        ):
+            resp = await client.post(
+                "/api/knowledge",
+                json={
+                    "title": title,
+                    "content": f"{marker} documentation content for {title}.",
+                    "source_type": "text",
+                    "folder_id": folder_id,
+                },
+            )
+            assert resp.status_code == 201, resp.text
+            doc_ids.append(resp.json()["id"])
+
+        parent_doc_id, child_doc_id = doc_ids
+
+        agent_f_resp = await client.post(
+            "/api/agents", json={"name": f"Folder Scope Agent {suffix}"}
+        )
+        assert agent_f_resp.status_code == 201, agent_f_resp.text
+        agent_folder_id = agent_f_resp.json()["id"]
+
+        agent_d_resp = await client.post(
+            "/api/agents", json={"name": f"Direct Scope Agent {suffix}"}
+        )
+        assert agent_d_resp.status_code == 201, agent_d_resp.text
+        agent_docs_id = agent_d_resp.json()["id"]
+
+        # Enabling an empty folder adds zero phantom knowledge_count
+        empty_resp = await client.patch(
+            f"/api/agents/{agent_folder_id}/folders/{empty_folder_id}",
+            json={"is_enabled": True},
+        )
+        assert empty_resp.status_code == 200
+        agent_empty_check = (await client.get(f"/api/agents/{agent_folder_id}")).json()
+        assert agent_empty_check["knowledge_count"] == 0
+        assert agent_empty_check["enabled_knowledge_ids"] == []
+
+        # Enable parent folder -> includes ParentDoc + nested ChildDoc (count=2, not 0)
+        folder_on = await client.patch(
+            f"/api/agents/{agent_folder_id}/folders/{parent_folder_id}",
+            json={"is_enabled": True},
+        )
+        assert folder_on.status_code == 200
+
+        folder_agent_detail = (await client.get(f"/api/agents/{agent_folder_id}")).json()
+        assert folder_agent_detail["knowledge_count"] == 2
+        assert set(folder_agent_detail["enabled_knowledge_ids"]) == {
+            parent_doc_id,
+            child_doc_id,
+        }
+
+        list_resp = await client.get("/api/agents")
+        assert list_resp.status_code == 200
+        listed_by_id = {item["id"]: item for item in list_resp.json()}
+        assert listed_by_id[agent_folder_id]["knowledge_count"] == 2
+
+        # Direct grant of same child_doc_id + parent folder stays deduplicated (still 2)
+        await client.patch(
+            f"/api/agents/{agent_folder_id}/knowledge/{child_doc_id}",
+            json={"is_enabled": True},
+        )
+        dedup_detail = (await client.get(f"/api/agents/{agent_folder_id}")).json()
+        assert dedup_detail["knowledge_count"] == 2
+        assert len(dedup_detail["enabled_knowledge_ids"]) == 2
+
+        # Second agent enables each individual document directly -> identical retrieval scope
+        for did in doc_ids:
+            assert (
+                await client.patch(
+                    f"/api/agents/{agent_docs_id}/knowledge/{did}",
+                    json={"is_enabled": True},
+                )
+            ).status_code == 200
+
+        direct_agent_detail = (await client.get(f"/api/agents/{agent_docs_id}")).json()
+        assert direct_agent_detail["knowledge_count"] == 2
+        assert set(direct_agent_detail["enabled_knowledge_ids"]) == {
+            parent_doc_id,
+            child_doc_id,
+        }
+
+        folder_scope = set(
+            await get_agent_effective_source_ids(
+                db_session, settings.default_workspace_id, agent_folder_id
+            )
+        )
+        direct_scope = set(
+            await get_agent_effective_source_ids(
+                db_session, settings.default_workspace_id, agent_docs_id
+            )
+        )
+        assert folder_scope == direct_scope == {parent_doc_id, child_doc_id}
+
+        folder_hits = {
+            c.source_id
+            for c in await retrieve_agent_context(
+                db=db_session,
+                agent_id=agent_folder_id,
+                query=marker,
+                top_k=10,
+                min_score=0.1,
+                workspace_id=settings.default_workspace_id,
+            )
+        }
+        direct_hits = {
+            c.source_id
+            for c in await retrieve_agent_context(
+                db=db_session,
+                agent_id=agent_docs_id,
+                query=marker,
+                top_k=10,
+                min_score=0.1,
+                workspace_id=settings.default_workspace_id,
+            )
+        }
+        assert folder_hits == direct_hits == {parent_doc_id, child_doc_id}
+
+        # Turning OFF one child document drops knowledge_count to 1 while sibling stays active
+        partial_off = await client.patch(
+            f"/api/agents/{agent_folder_id}/knowledge/{child_doc_id}",
+            json={"is_enabled": False},
+        )
+        assert partial_off.status_code == 200
+        partial_detail = (await client.get(f"/api/agents/{agent_folder_id}")).json()
+        assert partial_detail["knowledge_count"] == 1
+        assert partial_detail["enabled_knowledge_ids"] == [parent_doc_id]
+    finally:
+        for aid in (agent_folder_id, agent_docs_id):
+            if aid:
+                await client.delete(f"/api/agents/{aid}")
+        for did in doc_ids:
+            await client.delete(f"/api/knowledge/{did}")
+        for fid in (empty_folder_id, child_folder_id, parent_folder_id):
             if fid:
                 await client.delete(f"/api/knowledge/folders/{fid}")

@@ -10,7 +10,13 @@ import {
   SlidersHorizontal,
   Terminal,
 } from "lucide-react";
-import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import {
+  Link,
+  useLocation,
+  useNavigate,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
 import { Tooltip } from "../components/Tooltip";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
@@ -35,7 +41,10 @@ import {
   formatModelId,
   resolvePresetTemperature,
 } from "../utils/format";
-import { getDescendantFolderIds } from "../utils/knowledgeTree";
+import {
+  computeEffectiveKnowledgeIds,
+  getDescendantFolderIds,
+} from "../utils/knowledgeTree";
 
 type DetailTab = "overview" | "prompt" | "knowledge" | "skills" | "mcp";
 
@@ -53,11 +62,14 @@ const TABS: {
   { id: "mcp", label: "MCP servers", icon: Plug },
 ];
 
-function formatTemperatureLabel(agent: Agent): string {
-  const preset = agent.temperature_preset.toUpperCase();
-  if (agent.temperature_preset === "default") {
-    return "MODEL DEFAULT";
+function formatTemperatureLabel(agent: Agent, models: ModelConfig[]): string {
+  const selectedModel = models.find(
+    (m) => m.id === agent.default_model_id || m.model_id === agent.default_model_id
+  );
+  if (selectedModel?.supports_temperature === false || agent.temperature_preset === "default") {
+    return "—";
   }
+  const preset = agent.temperature_preset.toUpperCase();
   const value =
     resolvePresetTemperature(agent.temperature_preset, agent.temperature_value) ?? 0.5;
   return `${preset} · ${value.toFixed(1)}`;
@@ -66,6 +78,7 @@ function formatTemperatureLabel(agent: Agent): string {
 export function AgentDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const { registerGuard } = useUnsavedNavigationGuard();
   const [savedAgent, setSavedAgent] = useState<Agent | null>(null);
@@ -76,7 +89,9 @@ export function AgentDetailPage() {
   const [skills, setSkills] = useState<Skill[]>([]);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const rawTab = searchParams.get("tab") as DetailTab | null;
+  const stateTab = (location.state as { activeTab?: DetailTab } | null)?.activeTab;
+  const rawTab =
+    (searchParams.get("tab") as DetailTab | null) ?? stateTab ?? null;
   const activeTab: DetailTab =
     rawTab && VALID_TABS.includes(rawTab) ? rawTab : "overview";
 
@@ -111,7 +126,7 @@ export function AgentDetailPage() {
       const [agentData, modelList, knowledgeList, folderList, skillList] =
         await Promise.all([
           api.getAgent(id),
-          api.getModels(),
+          api.getModels(true),
           api.getKnowledge(),
           api.getKnowledgeFolders(),
           api.getSkills(),
@@ -223,6 +238,20 @@ export function AgentDetailPage() {
   function handleBackToAgents(event: React.MouseEvent<HTMLAnchorElement>) {
     event.preventDefault();
     guardLocalAction(() => navigate("/agents"));
+  }
+
+  function handleEditSkill(skill: Skill) {
+    if (!draft) return;
+    const returnTo = `/agents/${draft.id}?tab=skills`;
+    const targetUrl = `/skills/${skill.id}?returnTo=${encodeURIComponent(returnTo)}`;
+    guardLocalAction(() =>
+      navigate(targetUrl, {
+        state: {
+          fromAgentName: draft.name,
+          returnTo,
+        },
+      })
+    );
   }
 
   function handleDraftChange(patch: Partial<Agent>) {
@@ -384,16 +413,24 @@ export function AgentDetailPage() {
       const now = new Date().toISOString();
       const applyToggle = (prev: Agent | null): Agent | null => {
         if (!prev) return prev;
-        const nextIds = result.is_enabled
-          ? Array.from(new Set([...prev.enabled_knowledge_ids, targetId]))
-          : prev.enabled_knowledge_ids.filter((item) => item !== targetId);
+        const folderRules = prev.knowledge_folder_rules ?? {};
+        const baseOverrides =
+          prev.knowledge_overrides ??
+          Object.fromEntries(prev.enabled_knowledge_ids.map((kid) => [kid, true]));
         const nextOverrides = {
-          ...(prev.knowledge_overrides ?? {}),
+          ...baseOverrides,
           [targetId]: result.is_enabled,
         };
+        const nextIds = computeEffectiveKnowledgeIds(
+          knowledgeSources,
+          knowledgeFolders,
+          nextOverrides,
+          folderRules
+        );
         return {
           ...prev,
           enabled_knowledge_ids: nextIds,
+          knowledge_count: nextIds.length,
           knowledge_overrides: nextOverrides,
           updated_at: now,
         };
@@ -431,16 +468,23 @@ export function AgentDetailPage() {
         if (result.is_enabled !== null) {
           nextRules[folderId] = result.is_enabled;
         }
-        const nextOverrides = { ...(prev.knowledge_overrides ?? {}) };
+        const nextOverrides = {
+          ...(prev.knowledge_overrides ??
+            Object.fromEntries(prev.enabled_knowledge_ids.map((kid) => [kid, true]))),
+        };
         for (const docId of subtreeDocIds) {
           delete nextOverrides[docId];
         }
-        const nextEnabledIds = prev.enabled_knowledge_ids.filter(
-          (docId) => !subtreeDocIds.has(docId)
+        const nextIds = computeEffectiveKnowledgeIds(
+          knowledgeSources,
+          knowledgeFolders,
+          nextOverrides,
+          nextRules
         );
         return {
           ...prev,
-          enabled_knowledge_ids: nextEnabledIds,
+          enabled_knowledge_ids: nextIds,
+          knowledge_count: nextIds.length,
           knowledge_folder_rules: nextRules,
           knowledge_overrides: nextOverrides,
           updated_at: now,
@@ -670,7 +714,7 @@ export function AgentDetailPage() {
                     TEMPERATURE
                   </p>
                   <p className="mt-1 truncate font-mono text-xs font-medium text-ink tabular-nums">
-                    {formatTemperatureLabel(draft)}
+                    {formatTemperatureLabel(draft, models)}
                   </p>
                 </div>
 
@@ -715,7 +759,7 @@ export function AgentDetailPage() {
                           ·
                         </span>
                         <span className="shrink-0">
-                          {formatTemperatureLabel(draft)}
+                          {formatTemperatureLabel(draft, models)}
                         </span>
                         <span className="text-[#4B5565]" aria-hidden="true">
                           ·
@@ -821,6 +865,7 @@ export function AgentDetailPage() {
                   onToggle={(skillId, enabled) =>
                     void handleToggleSkill(skillId, enabled)
                   }
+                  onEditSkill={handleEditSkill}
                 />
               )}
 

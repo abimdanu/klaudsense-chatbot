@@ -10,8 +10,8 @@ import type { KnowledgeFolder, KnowledgeSource } from "../../types/kaio";
 import { formatDocCount, formatSourceMeta } from "../../utils/format";
 import {
   buildKnowledgeTree,
+  collectEnabledCountsByFolder,
   resolveEffectiveSourceState,
-  resolveFolderRuleState,
   type FolderTreeNode,
 } from "../../utils/knowledgeTree";
 import { SourceStatusDot } from "../ui/SourceStatusDot";
@@ -51,6 +51,12 @@ export function KnowledgeTab({
             .enabled
       ).length,
     [sources, docOverrides, folderRules, folderById]
+  );
+
+  const enabledCountByFolder = useMemo(
+    () =>
+      collectEnabledCountsByFolder(roots, docOverrides, folderRules, folderById),
+    [roots, docOverrides, folderRules, folderById]
   );
 
   if (sources.length === 0 && folders.length === 0) {
@@ -119,7 +125,7 @@ export function KnowledgeTab({
           <ToggleSwitch
             label={`Toggle ${source.title}`}
             checked={state.enabled}
-            disabled={isBusy}
+            disabled={isBusy || busyId !== null}
             onChange={(next) => onToggleSource(source.id, next)}
           />
         </div>
@@ -128,8 +134,10 @@ export function KnowledgeTab({
   }
 
   function renderFolderNode(node: FolderTreeNode): React.ReactNode {
-    const rule = resolveFolderRuleState(node.folder, folderRules, folderById);
     const isCollapsed = Boolean(collapsedFolders[node.folder.id]);
+    const isEmptyFolder = node.totalDocCount === 0;
+    const enabledInNode = enabledCountByFolder.get(node.folder.id) ?? 0;
+    const isFolderActive = !isEmptyFolder && enabledInNode === node.totalDocCount;
     const isBusy = busyId === node.folder.id;
     const indentPx = 20 + node.depth * 20;
 
@@ -172,8 +180,9 @@ export function KnowledgeTab({
 
           <ToggleSwitch
             label={`Toggle folder ${node.folder.name}`}
-            checked={rule.enabled}
-            disabled={isBusy}
+            checked={isFolderActive}
+            disabled={isBusy || busyId !== null || isEmptyFolder}
+            disabledTooltip={isEmptyFolder ? "Folder is empty" : undefined}
             onChange={(next) => onToggleFolder(node.folder.id, next)}
           />
         </div>
