@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import ValidationError
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
@@ -20,6 +20,7 @@ from app.schemas import (
     KnowledgeSourceDetailOut,
     KnowledgeSourceMoveIn,
     KnowledgeSourceOut,
+    KnowledgeUrlCreateIn,
 )
 from app.services.chunker import chunk_text, extract_text
 from app.services.embeddings import active_embedding_model_name, embed_texts
@@ -30,6 +31,11 @@ from app.services.folder_service import (
     move_folder,
     move_knowledge_source,
     rename_folder,
+)
+from app.services.url_ingestion import (
+    UrlIngestionError,
+    crawl_website_pages,
+    fetch_single_url,
 )
 
 router = APIRouter(prefix="/knowledge", tags=["knowledge"])
@@ -119,6 +125,7 @@ async def list_knowledge(
             or_(
                 KnowledgeSourceORM.title.ilike(pattern),
                 KnowledgeSourceORM.content_preview.ilike(pattern),
+                KnowledgeSourceORM.source_url.ilike(pattern),
             )
         )
     result = await db.execute(stmt.order_by(KnowledgeSourceORM.created_at.desc()))
@@ -266,6 +273,185 @@ async def create_knowledge(
         ) from exc
 
 
+def _build_chunk_rows(
+    source_id: str,
+    chunks: list[str],
+    vectors: list[list[float]],
+) -> list[KnowledgeChunkORM]:
+    return [
+        KnowledgeChunkORM(
+            id=f"kc_{uuid4().hex[:12]}",
+            source_id=source_id,
+            chunk_index=idx,
+            content=chunk,
+            token_count=len(chunk.split()),
+            embedding=vectors[idx],
+        )
+        for idx, chunk in enumerate(chunks)
+    ]
+
+
+async def _ingest_extracted_page(
+    *,
+    db: AsyncSession,
+    folder_id: str | None,
+    url: str,
+    title: str,
+    markdown: str,
+) -> KnowledgeSourceORM:
+    chunks = chunk_text(markdown)
+    if not chunks:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"No indexable text chunks produced from '{url}'",
+        )
+
+    now = datetime.now(timezone.utc)
+    record = KnowledgeSourceORM(
+        id=f"ks_{uuid4().hex[:10]}",
+        workspace_id=settings.default_workspace_id,
+        folder_id=folder_id,
+        title=title,
+        source_type="url",
+        source_url=url,
+        content_preview="",
+        chunk_count=0,
+        status="processing",
+        embedding_model=active_embedding_model_name(),
+        created_at=now,
+        updated_at=now,
+    )
+    db.add(record)
+    await db.flush()
+
+    vectors = await embed_texts(chunks, input_type="search_document")
+    chunk_rows = _build_chunk_rows(record.id, chunks, vectors)
+    db.add_all(chunk_rows)
+
+    synced_at = datetime.now(timezone.utc)
+    record.chunk_count = len(chunk_rows)
+    record.content_preview = markdown[:240]
+    record.content_hash = hashlib.sha256(markdown.encode("utf-8")).hexdigest()
+    record.status = "ready"
+    record.error_message = None
+    record.last_synced_at = synced_at
+    record.updated_at = synced_at
+    return record
+
+
+@router.post("/url", response_model=list[KnowledgeSourceOut], status_code=status.HTTP_201_CREATED)
+async def create_knowledge_from_url(
+    payload: KnowledgeUrlCreateIn,
+    db: AsyncSession = Depends(get_db),
+) -> list[KnowledgeSourceORM]:
+    folder_id = payload.folder_id.strip() if payload.folder_id and payload.folder_id.strip() else None
+    if folder_id is not None:
+        folder = await db.get(KnowledgeFolderORM, folder_id)
+        if folder is None or folder.workspace_id != settings.default_workspace_id:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Folder '{folder_id}' not found",
+            )
+
+    try:
+        pages = await crawl_website_pages(
+            raw_url=payload.url,
+            custom_title=payload.title,
+            crawl_subpages=payload.crawl_subpages,
+            max_pages=payload.max_pages,
+        )
+    except UrlIngestionError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+    created_records: list[KnowledgeSourceORM] = []
+    try:
+        for page in pages:
+            record = await _ingest_extracted_page(
+                db=db,
+                folder_id=folder_id,
+                url=page.url,
+                title=page.title,
+                markdown=page.markdown,
+            )
+            created_records.append(record)
+        await db.commit()
+        for record in created_records:
+            await db.refresh(record)
+        return created_records
+    except HTTPException:
+        await db.rollback()
+        raise
+    except Exception as exc:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"URL knowledge ingestion failed: {exc}",
+        ) from exc
+
+
+@router.post("/{source_id}/sync", response_model=KnowledgeSourceOut)
+async def sync_knowledge_url(
+    source_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> KnowledgeSourceORM:
+    record = await db.get(KnowledgeSourceORM, source_id)
+    if record is None or record.workspace_id != settings.default_workspace_id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Knowledge source '{source_id}' not found",
+        )
+
+    if record.source_type != "url" or not record.source_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Only Website URL knowledge sources can be re-synced",
+        )
+
+    try:
+        page = await fetch_single_url(record.source_url, custom_title=record.title)
+        chunks = chunk_text(page.markdown)
+        if not chunks:
+            raise UrlIngestionError(
+                f"No indexable text chunks produced from '{record.source_url}'",
+                status_code=400,
+            )
+        vectors = await embed_texts(chunks, input_type="search_document")
+    except UrlIngestionError as exc:
+        record.status = "failed"
+        record.error_message = str(exc)
+        record.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+    except Exception as exc:
+        record.status = "failed"
+        record.error_message = str(exc)
+        record.updated_at = datetime.now(timezone.utc)
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to sync URL source: {exc}",
+        ) from exc
+
+    await db.execute(
+        delete(KnowledgeChunkORM).where(KnowledgeChunkORM.source_id == record.id)
+    )
+    chunk_rows = _build_chunk_rows(record.id, chunks, vectors)
+    db.add_all(chunk_rows)
+
+    synced_at = datetime.now(timezone.utc)
+    record.chunk_count = len(chunk_rows)
+    record.content_preview = page.markdown[:240]
+    record.content_hash = hashlib.sha256(page.markdown.encode("utf-8")).hexdigest()
+    record.embedding_model = active_embedding_model_name()
+    record.status = "ready"
+    record.error_message = None
+    record.last_synced_at = synced_at
+    record.updated_at = synced_at
+    await db.commit()
+    await db.refresh(record)
+    return record
+
+
 @router.get("/{source_id}", response_model=KnowledgeSourceDetailOut)
 async def get_knowledge_detail(
     source_id: str,
@@ -292,9 +478,11 @@ async def get_knowledge_detail(
         folder_id=record.folder_id,
         title=record.title,
         source_type=record.source_type,  # type: ignore[arg-type]
+        source_url=record.source_url,
         content_preview=record.content_preview,
         chunk_count=record.chunk_count,
         status=record.status,  # type: ignore[arg-type]
+        last_synced_at=record.last_synced_at,
         created_at=record.created_at,
         content_hash=record.content_hash,
         embedding_model=record.embedding_model,

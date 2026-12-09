@@ -7,8 +7,10 @@ import {
   FolderInput,
   FolderOpen,
   FolderPlus,
+  Globe,
   Pencil,
   Plus,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
@@ -32,7 +34,7 @@ import {
   type FolderTreeNode,
 } from "../utils/knowledgeTree";
 
-type AddMode = "text" | "pdf";
+type AddMode = "text" | "pdf" | "url";
 type FolderModalMode = "create" | "rename" | "move";
 
 function KnowledgeEmptyGraphic() {
@@ -85,8 +87,11 @@ export function KnowledgePage() {
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [urlInput, setUrlInput] = useState("");
+  const [crawlSubpages, setCrawlSubpages] = useState(false);
   const [targetFolderId, setTargetFolderId] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
+  const [syncingId, setSyncingId] = useState<string | null>(null);
   const [modalError, setModalError] = useState<string | null>(null);
 
   const [folderModalOpen, setFolderModalOpen] = useState(false);
@@ -184,7 +189,8 @@ export function KnowledgePage() {
     return sources.filter(
       (item) =>
         item.title.toLowerCase().includes(q) ||
-        item.content_preview.toLowerCase().includes(q)
+        item.content_preview.toLowerCase().includes(q) ||
+        Boolean(item.source_url?.toLowerCase().includes(q))
     );
   }, [sources, trimmedQuery]);
 
@@ -225,6 +231,8 @@ export function KnowledgePage() {
     setTitle("");
     setContent("");
     setSelectedFile(null);
+    setUrlInput("");
+    setCrawlSubpages(false);
     setTargetFolderId(presetFolderId);
     setModalError(null);
     setModalOpen(true);
@@ -298,25 +306,48 @@ export function KnowledgePage() {
       return;
     }
 
+    if (mode === "url") {
+      const cleanedUrl = urlInput.trim();
+      if (!cleanedUrl) {
+        setModalError("Website URL is required.");
+        return;
+      }
+      if (!/^https?:\/\//i.test(cleanedUrl)) {
+        setModalError("URL must start with https:// or http://");
+        return;
+      }
+    }
+
     setSubmitting(true);
     setModalError(null);
     try {
       const folderId = targetFolderId || null;
-      const created =
-        mode === "pdf" && selectedFile
-          ? await api.createKnowledge({
-              title: title.trim() || undefined,
-              file: selectedFile,
-              content: content.trim(),
-              folder_id: folderId,
-            })
-          : await api.createKnowledge({
-              title: title.trim(),
-              source_type: "text",
-              content: content.trim(),
-              folder_id: folderId,
-            });
-      setSources((prev) => [created, ...prev]);
+      if (mode === "url") {
+        const imported = await api.createKnowledgeFromUrl({
+          url: urlInput.trim(),
+          title: title.trim() || undefined,
+          folder_id: folderId,
+          crawl_subpages: crawlSubpages,
+          max_pages: 15,
+        });
+        setSources((prev) => [...imported, ...prev]);
+      } else {
+        const created =
+          mode === "pdf" && selectedFile
+            ? await api.createKnowledge({
+                title: title.trim() || undefined,
+                file: selectedFile,
+                content: content.trim(),
+                folder_id: folderId,
+              })
+            : await api.createKnowledge({
+                title: title.trim(),
+                source_type: "text",
+                content: content.trim(),
+                folder_id: folderId,
+              });
+        setSources((prev) => [created, ...prev]);
+      }
       if (folderId) {
         setCollapsedFolders((prev) => ({ ...prev, [folderId]: false }));
       }
@@ -327,6 +358,30 @@ export function KnowledgePage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function handleSyncSource(source: KnowledgeSource) {
+    if (syncingId) return;
+    setSyncingId(source.id);
+    setError(null);
+    try {
+      const updated = await api.syncKnowledgeSource(source.id);
+      setSources((prev) =>
+        prev.map((item) => (item.id === updated.id ? updated : item))
+      );
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to re-sync URL source."
+      );
+      try {
+        const refreshed = await api.getKnowledge(trimmedQuery);
+        setSources(refreshed);
+      } catch {
+        // Keep the sync error visible if list reload also fails.
+      }
+    } finally {
+      setSyncingId(null);
     }
   }
 
@@ -458,10 +513,12 @@ export function KnowledgePage() {
   }
 
   function renderSourceRow(source: KnowledgeSource, depth: number) {
-    const isBusy =
+    const isDeletingThis =
       isDeleting &&
       deleteTarget?.kind === "source" &&
       deleteTarget.source.id === source.id;
+    const isSyncing = syncingId === source.id;
+    const isBusy = isDeletingThis || isSyncing;
     const indentPx = 20 + depth * 20;
     const metaLabel = formatSourceMeta(source);
 
@@ -473,7 +530,11 @@ export function KnowledgePage() {
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
-            <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            {source.source_type === "url" ? (
+              <Globe className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            ) : (
+              <FileText className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            )}
           </span>
 
           <div className="min-w-0 flex-1">
@@ -489,9 +550,20 @@ export function KnowledgePage() {
                 {source.title}
               </Link>
             </div>
-            <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
-              {source.content_preview}
-            </p>
+            {source.source_type === "url" && source.source_url ? (
+              <a
+                href={source.source_url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mt-0.5 block truncate font-mono text-xs text-slate-400 hover:text-slate-200 hover:underline"
+              >
+                {source.source_url}
+              </a>
+            ) : (
+              <p className="mt-0.5 line-clamp-1 text-xs text-slate-400">
+                {source.content_preview}
+              </p>
+            )}
             <p className="mt-1 font-mono text-xs text-slate-400 tabular-nums md:hidden">
               {metaLabel}
             </p>
@@ -504,6 +576,24 @@ export function KnowledgePage() {
           </span>
 
           <div className="flex items-center gap-1.5">
+            {source.source_type === "url" && source.source_url && (
+              <Tooltip content="Re-sync URL" side="top">
+                <button
+                  type="button"
+                  onClick={() => void handleSyncSource(source)}
+                  disabled={syncingId !== null || isDeletingThis}
+                  aria-label={`Re-sync ${source.title}`}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${isSyncing ? "animate-spin text-primary" : ""}`}
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                </button>
+              </Tooltip>
+            )}
+
             <Tooltip content="Move document" side="top">
               <button
                 type="button"
@@ -884,7 +974,10 @@ export function KnowledgePage() {
             <div className="flex border-b border-outline px-5">
               <button
                 type="button"
-                onClick={() => setMode("text")}
+                onClick={() => {
+                  setMode("text");
+                  setModalError(null);
+                }}
                 className={`border-b-2 px-3 py-2.5 text-[13px] font-medium transition-colors duration-100 ${
                   mode === "text"
                     ? "border-primary text-ink"
@@ -895,7 +988,10 @@ export function KnowledgePage() {
               </button>
               <button
                 type="button"
-                onClick={() => setMode("pdf")}
+                onClick={() => {
+                  setMode("pdf");
+                  setModalError(null);
+                }}
                 className={`border-b-2 px-3 py-2.5 text-[13px] font-medium transition-colors duration-100 ${
                   mode === "pdf"
                     ? "border-primary text-ink"
@@ -904,23 +1000,61 @@ export function KnowledgePage() {
               >
                 Upload File
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode("url");
+                  setModalError(null);
+                }}
+                className={`border-b-2 px-3 py-2.5 text-[13px] font-medium transition-colors duration-100 ${
+                  mode === "url"
+                    ? "border-primary text-ink"
+                    : "border-transparent text-ink-muted hover:text-ink"
+                }`}
+              >
+                Website URL
+              </button>
             </div>
 
             <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4 p-5">
+              {mode === "url" && (
+                <div>
+                  <label
+                    htmlFor="knowledge-url-input"
+                    className="block text-[13px] font-medium text-ink"
+                  >
+                    Website URL
+                  </label>
+                  <input
+                    id="knowledge-url-input"
+                    type="url"
+                    value={urlInput}
+                    onChange={(event) => setUrlInput(event.target.value)}
+                    placeholder="https://klaudsense.co.id"
+                    autoFocus
+                    className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 font-mono text-[13px] text-ink placeholder-ink-muted focus:border-primary focus:outline-none"
+                  />
+                </div>
+              )}
+
               <div>
                 <label
                   htmlFor="knowledge-title-input"
                   className="block text-[13px] font-medium text-ink"
                 >
-                  Title
+                  {mode === "url" ? "Title (optional)" : "Title"}
                 </label>
                 <input
                   id="knowledge-title-input"
                   type="text"
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
-                  placeholder="e.g., Security & VPC Architecture Notes"
-                  autoFocus
+                  placeholder={
+                    mode === "url"
+                      ? "Defaults to page title when left blank"
+                      : "e.g., Security & VPC Architecture Notes"
+                  }
+                  autoFocus={mode !== "url"}
                   className="mt-1.5 h-9 w-full rounded-md border border-outline bg-surface px-3 text-[13px] text-ink placeholder-ink-muted focus:border-primary focus:outline-none"
                 />
               </div>
@@ -953,7 +1087,19 @@ export function KnowledgePage() {
                 />
               </div>
 
-              {mode === "text" ? (
+              {mode === "url" ? (
+                <label className="flex cursor-pointer items-start gap-2.5 rounded-md border border-outline bg-surface px-3.5 py-3 text-[13px] text-ink transition-colors hover:border-[#2E3650]">
+                  <input
+                    type="checkbox"
+                    checked={crawlSubpages}
+                    onChange={(event) => setCrawlSubpages(event.target.checked)}
+                    className="mt-0.5 h-4 w-4 shrink-0 rounded border-outline bg-card accent-primary"
+                  />
+                  <span>
+                    Also import linked pages on the same domain (up to 15 pages)
+                  </span>
+                </label>
+              ) : mode === "text" ? (
                 <div>
                   <label
                     htmlFor="knowledge-content-input"
@@ -1027,7 +1173,13 @@ export function KnowledgePage() {
                   disabled={submitting}
                   className="btn-brand h-9 rounded-md px-4 text-[13px] font-medium disabled:opacity-60"
                 >
-                  {submitting ? "Indexing..." : "Add source"}
+                  {mode === "url"
+                    ? submitting
+                      ? "Importing..."
+                      : "Import URL"
+                    : submitting
+                      ? "Indexing..."
+                      : "Add source"}
                 </button>
               </div>
             </form>

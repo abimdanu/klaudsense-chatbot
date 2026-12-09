@@ -5,6 +5,7 @@ import {
   FileText,
   Folder,
   Layers,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -41,6 +42,7 @@ export function KnowledgeDetailPage() {
   const [detail, setDetail] = useState<KnowledgeSourceDetail | null>(null);
   const [folders, setFolders] = useState<KnowledgeFolder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,6 +81,23 @@ export function KnowledgeDetailPage() {
     );
     return match ? match.label : detail.folder_id;
   }, [detail?.folder_id, folders]);
+
+  async function handleSync() {
+    if (!detail || syncing) return;
+    setSyncing(true);
+    setError(null);
+    try {
+      await api.syncKnowledgeSource(detail.id);
+      await loadDetail();
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : "Failed to re-sync URL source."
+      );
+      await loadDetail();
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   async function handleConfirmDelete() {
     if (!detail || deleting) return;
@@ -169,15 +188,33 @@ export function KnowledgeDetailPage() {
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setDeleteModalOpen(true)}
-                disabled={deleting}
-                className={`inline-flex h-9 shrink-0 items-center gap-1.5 self-start rounded-md border px-3 text-[13px] font-medium sm:self-auto ${DELETE_ICON_BTN_CLASS}`}
-              >
-                <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                {deleting ? "Deleting..." : "Delete"}
-              </button>
+              <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+                {detail.source_type === "url" && detail.source_url && (
+                  <button
+                    type="button"
+                    onClick={() => void handleSync()}
+                    disabled={syncing || deleting}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border border-outline bg-card px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-primary" : "text-ink-muted"}`}
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    {syncing ? "Syncing..." : "Re-sync"}
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => setDeleteModalOpen(true)}
+                  disabled={deleting || syncing}
+                  className={`inline-flex h-9 shrink-0 items-center gap-1.5 rounded-md border px-3 text-[13px] font-medium ${DELETE_ICON_BTN_CLASS}`}
+                >
+                  <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  {deleting ? "Deleting..." : "Delete"}
+                </button>
+              </div>
             </div>
 
             {error && (
@@ -264,7 +301,25 @@ export function KnowledgeDetailPage() {
                   {[
                     { label: "Source ID", value: detail.id, mono: true },
                     { label: "Source Type", value: detail.source_type, mono: true },
+                    ...(detail.source_url
+                      ? [
+                          {
+                            label: "Source URL",
+                            value: detail.source_url,
+                            mono: true,
+                          },
+                        ]
+                      : []),
                     { label: "Status", value: detail.status, mono: true },
+                    ...(detail.last_synced_at
+                      ? [
+                          {
+                            label: "Last Synced",
+                            value: formatDateTime(detail.last_synced_at),
+                            mono: true,
+                          },
+                        ]
+                      : []),
                     {
                       label: "Folder ID",
                       value: detail.folder_id ?? "None (Root)",

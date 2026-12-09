@@ -90,8 +90,10 @@ export function formatDocCount(count: number): string {
   return `${count} ${count === 1 ? "doc" : "docs"}`;
 }
 
-export function formatSourceMeta(source: Pick<KnowledgeSource, "source_type" | "chunk_count" | "created_at">): string {
+export function formatSourceMeta(
+  source: Pick<KnowledgeSource, "source_type" | "chunk_count" | "created_at" | "last_synced_at">
+): string {
   const kind = source.source_type.toUpperCase();
   const chunks = `${source.chunk_count} ${source.chunk_count === 1 ? "chunk" : "chunks"}`;
-  return `${kind} · ${chunks} · ${formatShortDate(source.created_at)}`;
+  return `${kind} · ${chunks} · ${formatShortDate(source.last_synced_at || source.created_at)}`;
 }
