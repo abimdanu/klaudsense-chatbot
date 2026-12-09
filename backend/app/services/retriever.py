@@ -1,3 +1,6 @@
+from collections.abc import Mapping, Sequence
+import re
+
 from sqlalchemy import any_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -7,6 +10,55 @@ from app.schemas import SourceCitation
 from app.services.embeddings import embed_query
 from app.services.folder_service import get_agent_effective_source_ids
 
+_SHORT_QUERY_WORD_LIMIT = 10
+_MAX_PRIOR_USER_TURNS = 2
+_REFERENTIAL_PRONOUN_RE = re.compile(
+    r"\b(?:it|its|that|this|these|those|they|them|their|itu|ini|nya|tersebut)\b|[a-z0-9]+nya\b",
+    re.IGNORECASE,
+)
+
+
+def is_context_dependent_query(query: str) -> bool:
+    cleaned = query.strip()
+    if not cleaned:
+        return False
+    words = cleaned.split()
+    if len(words) < _SHORT_QUERY_WORD_LIMIT:
+        return True
+    return bool(_REFERENTIAL_PRONOUN_RE.search(cleaned))
+
+
+def build_retrieval_query(
+    query: str,
+    recent_messages: Sequence[Mapping[str, str]] | None = None,
+    max_user_turns: int = _MAX_PRIOR_USER_TURNS,
+) -> str:
+    cleaned_query = query.strip()
+    if not cleaned_query or not recent_messages:
+        return cleaned_query
+
+    if not is_context_dependent_query(cleaned_query):
+        return cleaned_query
+
+    prior_user_messages: list[str] = []
+    for msg in recent_messages:
+        if msg.get("role") != "user":
+            continue
+        text = (msg.get("content") or "").strip()
+        if not text:
+            continue
+        if not prior_user_messages or prior_user_messages[-1] != text:
+            prior_user_messages.append(text)
+
+    if prior_user_messages and prior_user_messages[-1] == cleaned_query:
+        prior_user_messages.pop()
+
+    if not prior_user_messages:
+        return cleaned_query
+
+    selected_prior = prior_user_messages[-max_user_turns:]
+    return " — ".join([*selected_prior, cleaned_query])
+
 
 async def retrieve_agent_context(
     db: AsyncSession,
@@ -15,6 +67,7 @@ async def retrieve_agent_context(
     top_k: int = 4,
     min_score: float = 0.25,
     workspace_id: str | None = None,
+    recent_messages: Sequence[Mapping[str, str]] | None = None,
 ) -> list[SourceCitation]:
     cleaned_query = query.strip()
     if not cleaned_query:
@@ -29,7 +82,11 @@ async def retrieve_agent_context(
     if not allowed_source_ids:
         return []
 
-    query_vec = await embed_query(cleaned_query)
+    retrieval_query = build_retrieval_query(
+        query=cleaned_query,
+        recent_messages=recent_messages,
+    )
+    query_vec = await embed_query(retrieval_query)
     if not query_vec:
         return []
 
@@ -72,3 +129,6 @@ async def retrieve_agent_context(
             )
         )
     return results
+
+
+retrieve_chunks = retrieve_agent_context

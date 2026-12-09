@@ -97,6 +97,10 @@ export function TestChatDrawer({
         session_id: sessionId,
         message: trimmed,
         is_sandbox: true,
+        history: messages.slice(-8).map((item) => ({
+          role: item.role,
+          content: item.content,
+        })),
       });
 
       const assistantMsg: SandboxMessage = {
@@ -168,7 +172,9 @@ export function TestChatDrawer({
         <div className="flex items-center gap-3">
           <span>
             KNOWLEDGE <span className="text-[#4B5565]">·</span>{" "}
-            <span className="text-ink">{agent.enabled_knowledge_ids.length} ON</span>
+            <span className="text-ink">
+              {agent.knowledge_count ?? agent.enabled_knowledge_ids.length} ON
+            </span>
           </span>
           <span>
             SKILLS <span className="text-[#4B5565]">·</span>{" "}

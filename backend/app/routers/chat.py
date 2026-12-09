@@ -21,7 +21,7 @@ from app.services.llm_router import (
     generate_chat_completion,
     resolve_temperature,
 )
-from app.services.retriever import retrieve_agent_context
+from app.services.retriever import retrieve_chunks
 
 router = APIRouter(prefix="/chat", tags=["chat"])
 
@@ -91,21 +91,8 @@ async def send_chat(
     )
     enabled_skills = list(skills_result.scalars().all())
 
-    sources_used = await retrieve_agent_context(
-        db=db,
-        agent_id=agent.id,
-        query=user_text,
-        workspace_id=settings.default_workspace_id,
-    )
-
-    effective_system_prompt = _build_system_prompt(
-        agent=agent,
-        enabled_skills=enabled_skills,
-        sources_used=sources_used,
-    )
-
     conversation: ConversationORM | None = None
-    history_messages: list[dict[str, str]] = []
+    prior_messages: list[dict[str, str]] = []
     if not payload.is_sandbox:
         conv_result = await db.execute(
             select(ConversationORM).where(
@@ -119,14 +106,34 @@ async def send_chat(
             prior_result = await db.execute(
                 select(MessageORM)
                 .where(MessageORM.conversation_id == conversation.id)
-                .order_by(MessageORM.created_at.asc(), MessageORM.id.asc())
+                .order_by(MessageORM.created_at.desc(), MessageORM.id.desc())
                 .limit(20)
             )
-            for msg in prior_result.scalars().all():
+            for msg in reversed(list(prior_result.scalars().all())):
                 if msg.role in {"user", "assistant"}:
-                    history_messages.append({"role": msg.role, "content": msg.content})
+                    prior_messages.append({"role": msg.role, "content": msg.content})
 
-    history_messages.append({"role": "user", "content": user_text})
+    if not prior_messages and payload.history:
+        for item in payload.history[-20:]:
+            cleaned = item.content.strip()
+            if cleaned:
+                prior_messages.append({"role": item.role, "content": cleaned})
+
+    sources_used = await retrieve_chunks(
+        db=db,
+        agent_id=agent.id,
+        query=user_text,
+        workspace_id=settings.default_workspace_id,
+        recent_messages=prior_messages[-8:],
+    )
+
+    effective_system_prompt = _build_system_prompt(
+        agent=agent,
+        enabled_skills=enabled_skills,
+        sources_used=sources_used,
+    )
+
+    history_messages = [*prior_messages, {"role": "user", "content": user_text}]
 
     temperature = resolve_temperature(agent)
     try:
