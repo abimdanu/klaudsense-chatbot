@@ -51,10 +51,27 @@ class ModelConfigORM(Base):
     __tablename__ = "model_configs"
 
     id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    model_id: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    vendor: Mapped[str] = mapped_column(String(64), nullable=False, default="Amazon")
     display_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    supports_vision: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    supports_temperature: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="connected")
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
 
 
 class AgentORM(Base):
@@ -190,7 +207,7 @@ class KnowledgeSourceORM(Base):
             name="ck_knowledge_sources_status",
         ),
         CheckConstraint(
-            "source_type IN ('pdf', 'text')",
+            "source_type IN ('pdf', 'text', 'url')",
             name="ck_knowledge_sources_source_type",
         ),
         Index("ix_knowledge_sources_workspace_folder", "workspace_id", "folder_id"),
@@ -211,12 +228,14 @@ class KnowledgeSourceORM(Base):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     source_type: Mapped[str] = mapped_column(String(16), nullable=False, default="text")
+    source_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     content_preview: Mapped[str] = mapped_column(Text, nullable=False, default="")
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

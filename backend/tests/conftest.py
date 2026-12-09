@@ -15,6 +15,7 @@ from app.models import (
     ConversationORM,
     KnowledgeFolderORM,
     KnowledgeSourceORM,
+    ModelConfigORM,
     SkillORM,
 )
 
@@ -26,6 +27,7 @@ class _DbBaseline:
     source_ids: set[str]
     folder_ids: set[str]
     skill_ids: set[str]
+    model_ids: set[str]
 
 
 async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
@@ -34,12 +36,14 @@ async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
     source_ids = set((await session.execute(select(KnowledgeSourceORM.id))).scalars().all())
     folder_ids = set((await session.execute(select(KnowledgeFolderORM.id))).scalars().all())
     skill_ids = set((await session.execute(select(SkillORM.id))).scalars().all())
+    model_ids = set((await session.execute(select(ModelConfigORM.id))).scalars().all())
     return _DbBaseline(
         conversation_ids=conv_ids,
         agent_ids=agent_ids,
         source_ids=source_ids,
         folder_ids=folder_ids,
         skill_ids=skill_ids,
+        model_ids=model_ids,
     )
 
 
@@ -91,6 +95,10 @@ async def _cleanup_since_baseline(
     new_skill_ids = set((await session.execute(select(SkillORM.id))).scalars().all()) - baseline.skill_ids
     if new_skill_ids:
         await session.execute(delete(SkillORM).where(SkillORM.id.in_(new_skill_ids)))
+
+    new_model_ids = set((await session.execute(select(ModelConfigORM.id))).scalars().all()) - baseline.model_ids
+    if new_model_ids:
+        await session.execute(delete(ModelConfigORM).where(ModelConfigORM.id.in_(new_model_ids)))
 
     await session.commit()
 

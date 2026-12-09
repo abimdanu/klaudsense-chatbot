@@ -325,48 +325,12 @@ async def get_subtree_folder_ids(
     return [row[0] for row in rows]
 
 
-async def get_agent_effective_source_ids(
-    db: AsyncSession,
-    workspace_id: str,
-    agent_id: str,
+def _compute_effective_source_ids_from_maps(
+    sources: list[tuple[str, str | None]],
+    parent_map: dict[str, str | None],
+    doc_overrides: dict[str, bool],
+    folder_rules: dict[str, bool],
 ) -> list[str]:
-    doc_rows = (
-        await db.execute(
-            select(AgentKnowledgeORM.source_id, AgentKnowledgeORM.is_enabled).where(
-                AgentKnowledgeORM.agent_id == agent_id
-            )
-        )
-    ).all()
-    doc_overrides = {row[0]: bool(row[1]) for row in doc_rows}
-
-    folder_rows = (
-        await db.execute(
-            select(
-                AgentKnowledgeFolderORM.folder_id,
-                AgentKnowledgeFolderORM.is_enabled,
-            ).where(AgentKnowledgeFolderORM.agent_id == agent_id)
-        )
-    ).all()
-    folder_rules = {row[0]: bool(row[1]) for row in folder_rows}
-
-    all_folders = (
-        await db.execute(
-            select(KnowledgeFolderORM.id, KnowledgeFolderORM.parent_id).where(
-                KnowledgeFolderORM.workspace_id == workspace_id
-            )
-        )
-    ).all()
-    parent_map = {row[0]: row[1] for row in all_folders}
-
-    sources = (
-        await db.execute(
-            select(KnowledgeSourceORM.id, KnowledgeSourceORM.folder_id).where(
-                KnowledgeSourceORM.workspace_id == workspace_id,
-                KnowledgeSourceORM.status == "ready",
-            )
-        )
-    ).all()
-
     enabled_ids: list[str] = []
     for source_id, folder_id in sources:
         if source_id in doc_overrides:
@@ -388,3 +352,80 @@ async def get_agent_effective_source_ids(
             enabled_ids.append(source_id)
 
     return enabled_ids
+
+
+async def get_agents_effective_source_ids(
+    db: AsyncSession,
+    workspace_id: str,
+    agent_ids: list[str],
+) -> dict[str, list[str]]:
+    if not agent_ids:
+        return {}
+
+    unique_agent_ids = list(dict.fromkeys(agent_ids))
+    all_folders = (
+        await db.execute(
+            select(KnowledgeFolderORM.id, KnowledgeFolderORM.parent_id).where(
+                KnowledgeFolderORM.workspace_id == workspace_id
+            )
+        )
+    ).all()
+    parent_map = {row[0]: row[1] for row in all_folders}
+
+    sources = (
+        await db.execute(
+            select(KnowledgeSourceORM.id, KnowledgeSourceORM.folder_id).where(
+                KnowledgeSourceORM.workspace_id == workspace_id,
+                KnowledgeSourceORM.status == "ready",
+            )
+        )
+    ).all()
+
+    doc_rows = (
+        await db.execute(
+            select(
+                AgentKnowledgeORM.agent_id,
+                AgentKnowledgeORM.source_id,
+                AgentKnowledgeORM.is_enabled,
+            ).where(AgentKnowledgeORM.agent_id.in_(unique_agent_ids))
+        )
+    ).all()
+    overrides_by_agent: dict[str, dict[str, bool]] = {aid: {} for aid in unique_agent_ids}
+    for agent_id, source_id, is_enabled in doc_rows:
+        overrides_by_agent.setdefault(agent_id, {})[source_id] = bool(is_enabled)
+
+    folder_rows = (
+        await db.execute(
+            select(
+                AgentKnowledgeFolderORM.agent_id,
+                AgentKnowledgeFolderORM.folder_id,
+                AgentKnowledgeFolderORM.is_enabled,
+            ).where(AgentKnowledgeFolderORM.agent_id.in_(unique_agent_ids))
+        )
+    ).all()
+    rules_by_agent: dict[str, dict[str, bool]] = {aid: {} for aid in unique_agent_ids}
+    for agent_id, folder_id, is_enabled in folder_rows:
+        rules_by_agent.setdefault(agent_id, {})[folder_id] = bool(is_enabled)
+
+    return {
+        agent_id: _compute_effective_source_ids_from_maps(
+            sources=sources,
+            parent_map=parent_map,
+            doc_overrides=overrides_by_agent.get(agent_id, {}),
+            folder_rules=rules_by_agent.get(agent_id, {}),
+        )
+        for agent_id in unique_agent_ids
+    }
+
+
+async def get_agent_effective_source_ids(
+    db: AsyncSession,
+    workspace_id: str,
+    agent_id: str,
+) -> list[str]:
+    result = await get_agents_effective_source_ids(
+        db=db,
+        workspace_id=workspace_id,
+        agent_ids=[agent_id],
+    )
+    return result.get(agent_id, [])

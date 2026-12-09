@@ -22,7 +22,6 @@ _TEMPERATURE_MAP: dict[str, float] = {
     "balance": 0.5,
     "balanced": 0.5,
     "creative": 0.8,
-    "default": 0.5,
 }
 
 
@@ -30,18 +29,39 @@ class LLMProviderError(RuntimeError):
     """Raised when a configured live LLM provider fails and no fallback succeeds."""
 
 
-def resolve_temperature(agent: AgentORM) -> float:
+def resolve_temperature(agent: AgentORM) -> float | None:
     preset = (agent.temperature_preset or "default").lower()
+    if preset == "default":
+        return None
     if preset == "custom":
-        raw = agent.temperature_value if agent.temperature_value is not None else 0.5
-        return max(0.0, min(1.0, float(raw)))
-    return _TEMPERATURE_MAP.get(preset, 0.5)
+        if agent.temperature_value is None:
+            return None
+        return max(0.0, min(1.0, float(agent.temperature_value)))
+    return _TEMPERATURE_MAP.get(preset)
+
+
+_BEDROCK_MODEL_PREFIXES = (
+    "anthropic.",
+    "amazon.",
+    "meta.",
+    "global.",
+    "us.",
+    "eu.",
+    "apac.",
+    "jp.",
+    "au.",
+    "qwen.",
+    "deepseek.",
+    "mistral.",
+    "cohere.",
+    "arn:aws:bedrock:",
+)
 
 
 def _detect_provider(model_id: str) -> tuple[str, str]:
     if model_id.startswith("bedrock/"):
         return "bedrock", model_id.removeprefix("bedrock/")
-    if model_id.startswith(("anthropic.", "amazon.", "meta.", "global.")):
+    if model_id.startswith(_BEDROCK_MODEL_PREFIXES):
         return "bedrock", model_id
 
     if model_id.startswith("gemini/"):
@@ -73,7 +93,7 @@ def _invoke_bedrock_converse(
     clean_model_id: str,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int,
 ) -> str:
     client = boto3.client("bedrock-runtime", **settings.bedrock_client_kwargs())
@@ -85,13 +105,14 @@ def _invoke_bedrock_converse(
         for m in messages
         if m.get("content")
     ]
+    inference_config: dict[str, Any] = {"maxTokens": max_tokens}
+    if temperature is not None:
+        inference_config["temperature"] = float(temperature)
+
     request_kwargs: dict[str, Any] = {
         "modelId": clean_model_id,
         "messages": converse_messages,
-        "inferenceConfig": {
-            "temperature": float(temperature),
-            "maxTokens": max_tokens,
-        },
+        "inferenceConfig": inference_config,
     }
     if system_prompt.strip():
         request_kwargs["system"] = [{"text": system_prompt.strip()}]
@@ -102,9 +123,38 @@ def _invoke_bedrock_converse(
         err = exc.response.get("Error", {})
         code = err.get("Code", "ClientError")
         msg = err.get("Message", str(exc))
-        raise LLMProviderError(
-            f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
-        ) from exc
+        if (
+            code == "ValidationException"
+            and "temperature" in msg.lower()
+            and "temperature" in inference_config
+        ):
+            logger.warning(
+                "Bedrock model '%s' rejected 'temperature'; retrying without temperature.",
+                clean_model_id,
+            )
+            retry_kwargs = {
+                **request_kwargs,
+                "inferenceConfig": {
+                    k: v for k, v in inference_config.items() if k != "temperature"
+                },
+            }
+            try:
+                response = client.converse(**retry_kwargs)
+            except ClientError as retry_exc:
+                retry_err = retry_exc.response.get("Error", {})
+                retry_code = retry_err.get("Code", "ClientError")
+                retry_msg = retry_err.get("Message", str(retry_exc))
+                raise LLMProviderError(
+                    f"Bedrock error ({retry_code}) for '{clean_model_id}' in {settings.aws_region}: {retry_msg}"
+                ) from retry_exc
+            except BotoCoreError as retry_exc:
+                raise LLMProviderError(
+                    f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {retry_exc}"
+                ) from retry_exc
+        else:
+            raise LLMProviderError(
+                f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
+            ) from exc
     except BotoCoreError as exc:
         raise LLMProviderError(
             f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {exc}"
@@ -126,7 +176,7 @@ async def _call_bedrock(
     model_id: str,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int = 2048,
 ) -> str:
     clean_model_id = model_id.removeprefix("bedrock/")
@@ -144,7 +194,7 @@ async def _call_gemini(
     clean_model_id: str,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int,
 ) -> str:
     if not is_configured_secret(settings.gemini_api_key):
@@ -158,14 +208,16 @@ async def _call_gemini(
         )
         for m in messages
     ]
+    config_kwargs: dict[str, Any] = {
+        "system_instruction": system_prompt,
+        "max_output_tokens": max_tokens,
+    }
+    if temperature is not None:
+        config_kwargs["temperature"] = temperature
     response = await client.aio.models.generate_content(
         model=clean_model_id,
         contents=contents,
-        config=types.GenerateContentConfig(
-            system_instruction=system_prompt,
-            temperature=temperature,
-            max_output_tokens=max_tokens,
-        ),
+        config=types.GenerateContentConfig(**config_kwargs),
     )
     reply = (response.text or "").strip()
     if not reply:
@@ -177,7 +229,7 @@ async def _call_openai(
     clean_model_id: str,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int,
 ) -> str:
     if not is_configured_secret(settings.openai_api_key):
@@ -185,11 +237,15 @@ async def _call_openai(
 
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     chat_messages = [{"role": "system", "content": system_prompt}, *messages]
+    create_kwargs: dict[str, Any] = {
+        "model": clean_model_id,
+        "messages": chat_messages,
+        "max_tokens": max_tokens,
+    }
+    if temperature is not None:
+        create_kwargs["temperature"] = temperature
     response = await client.chat.completions.create(
-        model=clean_model_id,
-        messages=chat_messages,  # type: ignore[arg-type]
-        temperature=temperature,
-        max_tokens=max_tokens,
+        **create_kwargs,  # type: ignore[arg-type]
     )
     reply = (response.choices[0].message.content or "").strip()
     if not reply:
@@ -201,10 +257,18 @@ async def _invoke_provider(
     model_id: str,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int,
+    provider_override: str | None = None,
 ) -> str:
-    provider, clean_id = _detect_provider(model_id)
+    if provider_override == "bedrock":
+        provider, clean_id = "bedrock", model_id.removeprefix("bedrock/")
+    elif provider_override == "gemini":
+        provider, clean_id = "gemini", model_id.removeprefix("google/").removeprefix("gemini/")
+    elif provider_override == "openai":
+        provider, clean_id = "openai", model_id.removeprefix("openai/")
+    else:
+        provider, clean_id = _detect_provider(model_id)
     if provider == "bedrock":
         return await _call_bedrock(
             model_id=model_id,
@@ -235,6 +299,38 @@ async def _get_model_status_map(
     db: AsyncSession | None,
 ) -> dict[str, bool]:
     stmt = select(ModelConfigORM.id, ModelConfigORM.is_active).where(
+        ModelConfigORM.id.in_(candidates)
+    )
+    if db is not None:
+        rows = (await db.execute(stmt)).all()
+        return {row[0]: bool(row[1]) for row in rows}
+
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(stmt)).all()
+        return {row[0]: bool(row[1]) for row in rows}
+
+
+async def _get_model_provider_map(
+    candidates: list[str],
+    db: AsyncSession | None,
+) -> dict[str, str]:
+    stmt = select(ModelConfigORM.id, ModelConfigORM.provider).where(
+        ModelConfigORM.id.in_(candidates)
+    )
+    if db is not None:
+        rows = (await db.execute(stmt)).all()
+        return {row[0]: str(row[1]) for row in rows}
+
+    async with AsyncSessionLocal() as session:
+        rows = (await session.execute(stmt)).all()
+        return {row[0]: str(row[1]) for row in rows}
+
+
+async def _get_model_temperature_support_map(
+    candidates: list[str],
+    db: AsyncSession | None,
+) -> dict[str, bool]:
+    stmt = select(ModelConfigORM.id, ModelConfigORM.supports_temperature).where(
         ModelConfigORM.id.in_(candidates)
     )
     if db is not None:
@@ -300,7 +396,7 @@ async def generate_chat_completion(
     fallback_model_id: str | None,
     system_prompt: str,
     messages: list[dict[str, str]],
-    temperature: float,
+    temperature: float | None,
     max_tokens: int = 2048,
     db: AsyncSession | None = None,
 ) -> tuple[str, str]:
@@ -308,20 +404,27 @@ async def generate_chat_completion(
     if fallback_model_id and fallback_model_id != model_id:
         candidates.append(fallback_model_id)
     active_map = await _get_model_status_map(candidates, db)
+    provider_map = await _get_model_provider_map(candidates, db)
+    temp_support_map = await _get_model_temperature_support_map(candidates, db)
 
     configured_errors: list[str] = []
     for candidate in candidates:
         if active_map.get(candidate) is False:
             logger.warning("Skipping inactive model '%s' during routing.", candidate)
             continue
-        provider, _ = _detect_provider(candidate)
+        provider_override = provider_map.get(candidate)
+        provider = provider_override or _detect_provider(candidate)[0]
+        effective_temperature = (
+            temperature if temp_support_map.get(candidate, True) else None
+        )
         try:
             reply = await _invoke_provider(
                 model_id=candidate,
                 system_prompt=system_prompt,
                 messages=messages,
-                temperature=temperature,
+                temperature=effective_temperature,
                 max_tokens=max_tokens,
+                provider_override=provider_override,
             )
             return reply, candidate
         except Exception as exc:

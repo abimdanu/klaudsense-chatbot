@@ -1,12 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Check, ChevronsUpDown, Search } from "lucide-react";
 
+export interface RichSelectOptionBadge {
+  label: string;
+  tone?: "accent" | "muted";
+}
+
 export interface RichSelectOption<T extends string = string> {
   value: T;
   label: string;
   sublabel?: string;
   group?: string;
   disabled?: boolean;
+  badges?: RichSelectOptionBadge[];
 }
 
 export interface RichSelectProps<T extends string = string> {
@@ -343,8 +349,22 @@ export function RichSelect<T extends string = string>({
                         }`}
                       >
                         <div className="min-w-0 flex-1">
-                          <div className="truncate text-sm font-medium text-slate-100">
-                            {option.label}
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="truncate text-sm font-medium text-slate-100">
+                              {option.label}
+                            </span>
+                            {option.badges?.map((badge) => (
+                              <span
+                                key={badge.label}
+                                className={`font-mono text-[10px] font-medium uppercase tracking-wider ${
+                                  badge.tone === "accent"
+                                    ? "text-blue-400"
+                                    : "text-slate-400"
+                                }`}
+                              >
+                                {badge.label}
+                              </span>
+                            ))}
                           </div>
                           {option.sublabel && (
                             <div className="mt-0.5 truncate font-mono text-xs text-slate-400">

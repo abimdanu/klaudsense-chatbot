@@ -4,10 +4,26 @@ export type ModelProvider = "bedrock" | "google" | "openai";
 
 export interface ModelConfig {
   id: string;
+  model_id?: string;
   provider: ModelProvider;
+  vendor?: string;
   display_name: string;
+  supports_vision?: boolean;
+  supports_temperature?: boolean;
   is_active: boolean;
   status: "connected" | "unconfigured";
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface DiscoveredBedrockModel {
+  display_name: string;
+  model_id: string;
+  provider: string;
+  supports_vision: boolean;
+  supports_temperature?: boolean;
+  routing_type: "inference_profile" | "on_demand";
+  already_registered: boolean;
 }
 
 export type KnowledgeStatus =
@@ -37,11 +53,13 @@ export interface KnowledgeSource {
   id: string;
   folder_id?: string | null;
   title: string;
-  source_type: "text" | "pdf";
+  source_type: "text" | "pdf" | "url";
+  source_url?: string | null;
   content_preview: string;
   chunk_count: number;
   status: KnowledgeStatus;
   error_message?: string | null;
+  last_synced_at?: string | null;
   created_at: string;
 }
 
@@ -103,6 +121,7 @@ export interface Agent {
   system_prompt: string;
   behaviors: AgentBehaviorFlags;
   enabled_knowledge_ids: string[];
+  knowledge_count?: number;
   enabled_skill_ids: string[];
   knowledge_folder_rules?: Record<string, boolean>;
   knowledge_overrides?: Record<string, boolean>;
@@ -132,11 +151,17 @@ export interface Conversation {
   created_at: string;
 }
 
+export interface ChatHistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface ChatRequest {
   agent_id: string;
   session_id: string;
   message: string;
   is_sandbox?: boolean;
+  history?: ChatHistoryMessage[];
 }
 
 export interface ChatResponse {

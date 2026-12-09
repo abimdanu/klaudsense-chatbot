@@ -13,14 +13,52 @@ class ModelConfigOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: str
+    model_id: str
     provider: ModelProvider
+    vendor: str = "Amazon"
     display_name: str
+    supports_vision: bool = False
+    supports_temperature: bool = True
     is_active: bool
     status: Literal["connected", "unconfigured"]
+    created_at: datetime | None = None
+    updated_at: datetime | None = None
 
 
 class ModelToggleIn(BaseModel):
     is_active: bool | None = None
+
+
+class ModelCreateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    display_name: str | None = Field(default=None, min_length=1, max_length=255)
+    model_id: str = Field(min_length=1, max_length=255)
+    provider: str = Field(default="Amazon", min_length=1, max_length=64)
+    vendor: str | None = Field(default=None, max_length=64)
+    supports_vision: bool = False
+    supports_temperature: bool | None = None
+    is_active: bool = True
+
+
+class ModelUpdateIn(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=255)
+    display_name: str | None = Field(default=None, min_length=1, max_length=255)
+    model_id: str | None = Field(default=None, min_length=1, max_length=255)
+    provider: str | None = Field(default=None, min_length=1, max_length=64)
+    vendor: str | None = Field(default=None, max_length=64)
+    supports_vision: bool | None = None
+    supports_temperature: bool | None = None
+    is_active: bool | None = None
+
+
+class BedrockDiscoveredModelOut(BaseModel):
+    display_name: str
+    model_id: str
+    provider: str
+    supports_vision: bool
+    supports_temperature: bool = True
+    routing_type: Literal["inference_profile", "on_demand"]
+    already_registered: bool = False
 
 
 class KnowledgeFolderOut(BaseModel):
@@ -67,11 +105,16 @@ class KnowledgeSourceOut(BaseModel):
     id: str
     folder_id: str | None = None
     title: str
-    source_type: Literal["text", "pdf"]
+    source_type: Literal["text", "pdf", "url"]
+    source_url: str | None = None
     content_preview: str
     chunk_count: int
     status: Literal["ready", "indexing", "processing", "error", "failed"]
+    last_synced_at: datetime | None = None
     created_at: datetime
+
+
+KnowledgeSourceResponse = KnowledgeSourceOut
 
 
 class KnowledgeSourceDetailOut(KnowledgeSourceOut):
@@ -87,6 +130,14 @@ class KnowledgeCreateJson(BaseModel):
     content: str = Field(min_length=1)
     source_type: Literal["text", "pdf"] = "text"
     folder_id: str | None = None
+
+
+class KnowledgeUrlCreateIn(BaseModel):
+    url: str = Field(min_length=1, max_length=2048)
+    title: str | None = Field(default=None, max_length=255)
+    folder_id: str | None = None
+    crawl_subpages: bool = False
+    max_pages: int = Field(default=10, ge=1, le=15)
 
 
 class SkillOut(BaseModel):
@@ -147,6 +198,7 @@ class AgentOut(BaseModel):
     system_prompt: str
     behaviors: AgentBehaviorFlags
     enabled_knowledge_ids: list[str]
+    knowledge_count: int = 0
     enabled_skill_ids: list[str]
     knowledge_folder_rules: dict[str, bool] = Field(default_factory=dict)
     knowledge_overrides: dict[str, bool] = Field(default_factory=dict)
@@ -246,11 +298,17 @@ class ConversationOut(BaseModel):
     created_at: datetime
 
 
+class ChatHistoryMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1)
+
+
 class ChatRequest(BaseModel):
     agent_id: str
     session_id: str
     message: str = Field(min_length=1)
     is_sandbox: bool = False
+    history: list[ChatHistoryMessage] = Field(default_factory=list)
 
 
 class ChatResponse(BaseModel):

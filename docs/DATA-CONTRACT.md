@@ -10,11 +10,17 @@ export type PersonalityPreset = "sales" | "professional" | "marketing" | "custom
 export type ModelProvider = "bedrock" | "google" | "openai";
 
 export interface ModelConfig {
-  id: string;                 // e.g., "bedrock/global.amazon.nova-2-lite-v1:0"
+  id: string;                 // e.g., "bedrock/global.amazon.ergo-1.0"
+  model_id?: string;          // e.g., "global.amazon.ergo-1.0"
   provider: ModelProvider;
-  display_name: string;       // e.g., "Amazon Nova 2 Lite"
+  vendor?: string;            // e.g., "Amazon", "Google", "OpenAI"
+  display_name: string;       // e.g., "Amazon Ergo 1.0"
+  supports_vision?: boolean;
+  supports_temperature?: boolean;
   is_active: boolean;
   status: "connected" | "unconfigured";
+  created_at?: string;
+  updated_at?: string;
 }
 
 export type KnowledgeStatus =
@@ -44,11 +50,13 @@ export interface KnowledgeSource {
   id: string;
   folder_id?: string | null;
   title: string;
-  source_type: "text" | "pdf";
+  source_type: "text" | "pdf" | "url";
+  source_url?: string | null;
   content_preview: string;
   chunk_count: number;
   status: KnowledgeStatus;
   error_message?: string | null;
+  last_synced_at?: string | null;
   created_at: string;         // ISO 8601
 }
 
@@ -110,6 +118,7 @@ export interface Agent {
   system_prompt: string;
   behaviors: AgentBehaviorFlags;
   enabled_knowledge_ids: string[];  // Effective KnowledgeSource IDs enabled for this agent
+  knowledge_count?: number;
   enabled_skill_ids: string[];      // Skill IDs toggled ON for this agent
   knowledge_folder_rules?: Record<string, boolean>;
   knowledge_overrides?: Record<string, boolean>;
@@ -139,11 +148,17 @@ export interface Conversation {
   created_at: string;
 }
 
+export interface ChatHistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
 export interface ChatRequest {
   agent_id: string;
   session_id: string;
   message: string;
   is_sandbox?: boolean;       // true when called from Agent Detail Test Chat Drawer
+  history?: ChatHistoryMessage[];
 }
 
 export interface ChatResponse {

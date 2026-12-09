@@ -15,6 +15,7 @@ import type {
   ChatRequest,
   ChatResponse,
   Conversation,
+  DiscoveredBedrockModel,
   KnowledgeFolder,
   KnowledgeSource,
   KnowledgeSourceDetail,
@@ -24,6 +25,10 @@ import type {
   Skill,
 } from "../types/kaio";
 import { toKebabSlug } from "../utils/format";
+import {
+  computeEffectiveKnowledgeIds,
+  getDescendantFolderIds,
+} from "../utils/knowledgeTree";
 
 const USE_MOCKS = import.meta.env.VITE_USE_MOCKS === "true";
 const API_BASE_URL =
@@ -129,6 +134,14 @@ export type CreateKnowledgePayload =
       folder_id?: string | null;
     };
 
+export interface CreateKnowledgeUrlPayload {
+  url: string;
+  title?: string;
+  folder_id?: string | null;
+  crawl_subpages?: boolean;
+  max_pages?: number;
+}
+
 export interface CreateFolderPayload {
   name: string;
   parent_id?: string | null;
@@ -146,12 +159,39 @@ export interface SaveSkillPayload {
   instructions: string;
 }
 
+export interface SaveModelPayload {
+  display_name: string;
+  model_id: string;
+  provider: string;
+  supports_vision: boolean;
+  supports_temperature?: boolean;
+  is_active: boolean;
+}
+
 const PERSONALITY_PREFIX: Record<PersonalityPreset, string> = {
   sales: "Consultative sales response",
   professional: "Direct technical response",
   marketing: "Clear product-positioning response",
   custom: "Custom-prompt response",
 };
+
+function syncMockAgentKnowledge(agent: Agent): Agent {
+  const docOverrides =
+    agent.knowledge_overrides ??
+    Object.fromEntries(agent.enabled_knowledge_ids.map((kid) => [kid, true]));
+  const folderRules = agent.knowledge_folder_rules ?? {};
+  const nextIds = computeEffectiveKnowledgeIds(
+    store.knowledge,
+    store.folders,
+    docOverrides,
+    folderRules
+  );
+  return {
+    ...agent,
+    enabled_knowledge_ids: nextIds,
+    knowledge_count: nextIds.length,
+  };
+}
 
 export const api = {
   async listAgents(q?: string): Promise<Agent[]> {
@@ -161,7 +201,7 @@ export const api = {
       return requestJson<Agent[]>(`/api/agents${suffix}`);
     }
     await wait();
-    const list = structuredClone(store.agents);
+    const list = structuredClone(store.agents).map(syncMockAgentKnowledge);
     if (!trimmed) return list;
     const lower = trimmed.toLowerCase();
     return list.filter(
@@ -175,7 +215,7 @@ export const api = {
     if (!USE_MOCKS) return requestJson<Agent>(`/api/agents/${id}`);
     await wait();
     const found = store.agents.find((agent) => agent.id === id);
-    return found ? structuredClone(found) : null;
+    return found ? syncMockAgentKnowledge(structuredClone(found)) : null;
   },
 
   async createAgent(payload: CreateAgentPayload = {}): Promise<Agent> {
@@ -372,7 +412,8 @@ export const api = {
     return list.filter(
       (item) =>
         item.title.toLowerCase().includes(lower) ||
-        item.content_preview.toLowerCase().includes(lower)
+        item.content_preview.toLowerCase().includes(lower) ||
+        Boolean(item.source_url?.toLowerCase().includes(lower))
     );
   },
 
@@ -455,6 +496,62 @@ export const api = {
     return structuredClone(created);
   },
 
+  async createKnowledgeFromUrl(
+    payload: CreateKnowledgeUrlPayload
+  ): Promise<KnowledgeSource[]> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeSource[]>("/api/knowledge/url", {
+        method: "POST",
+        body: JSON.stringify({
+          url: payload.url.trim(),
+          title: payload.title?.trim() || undefined,
+          folder_id: payload.folder_id ?? null,
+          crawl_subpages: Boolean(payload.crawl_subpages),
+          max_pages: payload.max_pages ?? 10,
+        }),
+      });
+    }
+    await wait(150);
+    const cleanedUrl = payload.url.trim();
+    const now = new Date().toISOString();
+    const created: KnowledgeSource = {
+      id: `ks_${Date.now().toString(36)}`,
+      folder_id: payload.folder_id ?? null,
+      title: payload.title?.trim() || cleanedUrl,
+      source_type: "url",
+      source_url: cleanedUrl,
+      content_preview: `Extracted website content from ${cleanedUrl}`,
+      chunk_count: 1,
+      status: "ready",
+      last_synced_at: now,
+      created_at: now,
+    };
+    store.knowledge = [created, ...store.knowledge];
+    return [structuredClone(created)];
+  },
+
+  async syncKnowledgeSource(sourceId: string): Promise<KnowledgeSource> {
+    if (!USE_MOCKS) {
+      return requestJson<KnowledgeSource>(`/api/knowledge/${sourceId}/sync`, {
+        method: "POST",
+      });
+    }
+    await wait(120);
+    const index = store.knowledge.findIndex((item) => item.id === sourceId);
+    if (index === -1) {
+      throw new Error(`Knowledge source '${sourceId}' not found`);
+    }
+    const now = new Date().toISOString();
+    const updated: KnowledgeSource = {
+      ...store.knowledge[index],
+      status: "ready",
+      error_message: null,
+      last_synced_at: now,
+    };
+    store.knowledge[index] = updated;
+    return structuredClone(updated);
+  },
+
   async deleteKnowledge(id: string): Promise<void> {
     if (!USE_MOCKS) {
       await requestJson<void>(`/api/knowledge/${id}`, { method: "DELETE" });
@@ -490,17 +587,22 @@ export const api = {
       throw new Error(`Agent not found: ${agentId}`);
     }
     const current = store.agents[index];
-    const currentlyEnabled = current.enabled_knowledge_ids.includes(knowledgeId);
+    const baseOverrides =
+      current.knowledge_overrides ??
+      Object.fromEntries(current.enabled_knowledge_ids.map((kid) => [kid, true]));
+    const currentlyEnabled =
+      baseOverrides[knowledgeId] ?? current.enabled_knowledge_ids.includes(knowledgeId);
     const shouldEnable = enabled ?? !currentlyEnabled;
-    const nextIds = shouldEnable
-      ? Array.from(new Set([...current.enabled_knowledge_ids, knowledgeId]))
-      : current.enabled_knowledge_ids.filter((id) => id !== knowledgeId);
-
-    store.agents[index] = {
-      ...current,
-      enabled_knowledge_ids: nextIds,
-      updated_at: new Date().toISOString(),
+    const nextOverrides = {
+      ...baseOverrides,
+      [knowledgeId]: shouldEnable,
     };
+
+    store.agents[index] = syncMockAgentKnowledge({
+      ...current,
+      knowledge_overrides: nextOverrides,
+      updated_at: new Date().toISOString(),
+    });
     return {
       agent_id: agentId,
       source_id: knowledgeId,
@@ -524,14 +626,11 @@ export const api = {
     const current = store.agents[index];
     const nextOverrides = { ...(current.knowledge_overrides ?? {}) };
     delete nextOverrides[knowledgeId];
-    store.agents[index] = {
+    store.agents[index] = syncMockAgentKnowledge({
       ...current,
-      enabled_knowledge_ids: current.enabled_knowledge_ids.filter(
-        (id) => id !== knowledgeId
-      ),
       knowledge_overrides: nextOverrides,
       updated_at: new Date().toISOString(),
-    };
+    });
   },
 
   async toggleAgentFolder(
@@ -554,17 +653,26 @@ export const api = {
       throw new Error(`Agent not found: ${agentId}`);
     }
     const current = store.agents[index];
+    const subtreeIds = getDescendantFolderIds(store.folders, folderId);
     const nextRules = { ...(current.knowledge_folder_rules ?? {}) };
-    if (isEnabled === null) {
-      delete nextRules[folderId];
-    } else {
+    for (const idToClear of subtreeIds) {
+      delete nextRules[idToClear];
+    }
+    if (isEnabled !== null) {
       nextRules[folderId] = isEnabled;
     }
-    store.agents[index] = {
+    const nextOverrides = { ...(current.knowledge_overrides ?? {}) };
+    for (const source of store.knowledge) {
+      if (source.folder_id && subtreeIds.has(source.folder_id)) {
+        delete nextOverrides[source.id];
+      }
+    }
+    store.agents[index] = syncMockAgentKnowledge({
       ...current,
       knowledge_folder_rules: nextRules,
+      knowledge_overrides: nextOverrides,
       updated_at: new Date().toISOString(),
-    };
+    });
     return {
       agent_id: agentId,
       folder_id: folderId,
@@ -715,14 +823,169 @@ export const api = {
     };
   },
 
-  async getModels(): Promise<ModelConfig[]> {
-    if (!USE_MOCKS) return requestJson<ModelConfig[]>("/api/models");
+  async getModels(activeOnly = false): Promise<ModelConfig[]> {
+    if (!USE_MOCKS) {
+      const suffix = activeOnly ? "?active_only=true" : "";
+      return requestJson<ModelConfig[]>(`/api/models${suffix}`);
+    }
     await wait();
-    return structuredClone(store.models);
+    const list = structuredClone(store.models);
+    return activeOnly ? list.filter((m) => m.is_active) : list;
   },
 
-  async listModels(): Promise<ModelConfig[]> {
-    return this.getModels();
+  async listModels(activeOnly = false): Promise<ModelConfig[]> {
+    return this.getModels(activeOnly);
+  },
+
+  async discoverBedrockModels(refresh = false): Promise<DiscoveredBedrockModel[]> {
+    if (!USE_MOCKS) {
+      const suffix = refresh ? "?refresh=true" : "";
+      return requestJson<DiscoveredBedrockModel[]>(`/api/models/discover${suffix}`);
+    }
+    await wait(90);
+    const registeredKeys = new Set<string>();
+    for (const model of store.models) {
+      registeredKeys.add(model.id.toLowerCase());
+      if (model.model_id) {
+        registeredKeys.add(model.model_id.toLowerCase());
+      }
+    }
+    const mockCatalog: Omit<DiscoveredBedrockModel, "already_registered">[] = [
+      {
+        display_name: "Amazon Ergo 1.0",
+        model_id: "global.amazon.ergo-1.0",
+        provider: "Amazon",
+        supports_vision: false,
+        supports_temperature: false,
+        routing_type: "inference_profile",
+      },
+      {
+        display_name: "Global Amazon Nova 2 Lite",
+        model_id: "global.amazon.nova-2-lite-v1:0",
+        provider: "Amazon",
+        supports_vision: true,
+        supports_temperature: true,
+        routing_type: "inference_profile",
+      },
+      {
+        display_name: "Qwen3 Next 80B",
+        model_id: "qwen.qwen3-next-80b-a3b",
+        provider: "Qwen",
+        supports_vision: false,
+        supports_temperature: true,
+        routing_type: "on_demand",
+      },
+    ];
+    return mockCatalog.map((item) => ({
+      ...item,
+      already_registered:
+        registeredKeys.has(item.model_id.toLowerCase()) ||
+        registeredKeys.has(`bedrock/${item.model_id}`.toLowerCase()),
+    }));
+  },
+
+  async createModel(payload: SaveModelPayload): Promise<ModelConfig> {
+    if (!USE_MOCKS) {
+      return requestJson<ModelConfig>("/api/models", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait(60);
+    const cleanModelId = payload.model_id
+      .trim()
+      .replace(/^(bedrock|google|gemini|openai)\//i, "");
+    const lowerProv = payload.provider.trim().toLowerCase();
+    const routingProvider =
+      lowerProv === "google" || lowerProv === "gemini"
+        ? "google"
+        : lowerProv === "openai"
+          ? "openai"
+          : "bedrock";
+    const id = `${routingProvider}/${cleanModelId}`;
+    if (
+      store.models.some(
+        (m) =>
+          m.id === id || (m.model_id ?? "").toLowerCase() === cleanModelId.toLowerCase()
+      )
+    ) {
+      throw new Error(`A model with ID '${cleanModelId}' already exists`);
+    }
+    const created: ModelConfig = {
+      id,
+      model_id: cleanModelId,
+      provider: routingProvider,
+      vendor: payload.provider.trim() || "Amazon",
+      display_name: payload.display_name.trim(),
+      supports_vision: payload.supports_vision,
+      supports_temperature:
+        payload.supports_temperature ?? !cleanModelId.toLowerCase().includes("ergo"),
+      is_active: payload.is_active,
+      status: routingProvider === "bedrock" ? "connected" : "unconfigured",
+    };
+    store.models = [...store.models, created];
+    return structuredClone(created);
+  },
+
+  async updateModel(
+    modelId: string,
+    payload: Partial<SaveModelPayload>
+  ): Promise<ModelConfig> {
+    if (!USE_MOCKS) {
+      return requestJson<ModelConfig>(`/api/models/${modelId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait(60);
+    const index = store.models.findIndex(
+      (m) => m.id === modelId || m.model_id === modelId
+    );
+    if (index === -1) {
+      throw new Error(`Model not found: ${modelId}`);
+    }
+    const current = store.models[index];
+    const nextModelId = (payload.model_id ?? current.model_id ?? current.id)
+      .trim()
+      .replace(/^(bedrock|google|gemini|openai)\//i, "");
+    const updated: ModelConfig = {
+      ...current,
+      display_name: payload.display_name?.trim() || current.display_name,
+      model_id: nextModelId,
+      vendor: payload.provider?.trim() || current.vendor,
+      supports_vision: payload.supports_vision ?? current.supports_vision,
+      supports_temperature:
+        payload.supports_temperature ?? current.supports_temperature ?? true,
+      is_active: payload.is_active ?? current.is_active,
+    };
+    store.models[index] = updated;
+    return structuredClone(updated);
+  },
+
+  async deleteModel(modelId: string): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(`/api/models/${modelId}`, {
+        method: "DELETE",
+      });
+      return;
+    }
+    await wait(60);
+    const target = store.models.find(
+      (m) => m.id === modelId || m.model_id === modelId
+    );
+    if (
+      target &&
+      store.agents.some(
+        (a) => a.default_model_id === target.id || a.fallback_model_id === target.id
+      )
+    ) {
+      throw new Error(
+        "Cannot delete a model assigned to an active agent. Disable its Active toggle instead."
+      );
+    }
+    store.models = store.models.filter(
+      (m) => m.id !== modelId && m.model_id !== modelId
+    );
   },
 
   async toggleModel(id: string, isActive?: boolean): Promise<ModelConfig> {

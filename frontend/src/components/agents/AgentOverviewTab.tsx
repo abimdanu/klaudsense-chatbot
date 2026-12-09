@@ -24,18 +24,47 @@ export function AgentOverviewTab({
   onChange,
 }: AgentOverviewTabProps) {
   const activeModels = models.filter((model) => model.is_active);
+  const ensureOption = (modelId: string | null | undefined) => {
+    if (!modelId) return null;
+    if (activeModels.some((m) => m.id === modelId || m.model_id === modelId)) {
+      return null;
+    }
+    const inactiveMatch = models.find(
+      (m) => m.id === modelId || m.model_id === modelId
+    );
+    return {
+      value: modelId,
+      label: inactiveMatch?.display_name ?? modelId,
+      sublabel: `${inactiveMatch?.model_id ?? modelId} · inactive`,
+      group: (inactiveMatch?.vendor ?? inactiveMatch?.provider ?? "ASSIGNED").toUpperCase(),
+    };
+  };
+
   const modelOptions: RichSelectOption[] = activeModels.map((model) => ({
     value: model.id,
     label: model.display_name,
-    sublabel: `${model.id} · ${model.status}`,
-    group: model.provider.toUpperCase(),
+    sublabel: `${model.model_id ?? model.id} · ${model.status}`,
+    group: (model.vendor ?? model.provider).toUpperCase(),
   }));
+
+  const selectedModel = models.find(
+    (m) => m.id === agent.default_model_id || m.model_id === agent.default_model_id
+  );
+  const supportsTemperature = selectedModel?.supports_temperature !== false;
+
+  const currentDefaultExtra = ensureOption(agent.default_model_id);
+  const defaultModelOptions = currentDefaultExtra
+    ? [currentDefaultExtra, ...modelOptions]
+    : modelOptions;
+
+  const currentFallbackExtra = ensureOption(agent.fallback_model_id);
   const fallbackOptions: RichSelectOption[] = [
     {
       value: "",
       label: "None",
       sublabel: "No automatic fallback",
     },
+    ...(currentFallbackExtra ? [currentFallbackExtra] : []),
     ...modelOptions,
   ];
 
@@ -134,19 +163,28 @@ export function AgentOverviewTab({
             <RichSelect
               id="overview-default-model"
               ariaLabel="Default Model"
-              value={
-                activeModels.some((m) => m.id === agent.default_model_id)
-                  ? agent.default_model_id
-                  : ""
-              }
-              onChange={(next) => onChange({ default_model_id: next })}
-              options={modelOptions}
+              value={agent.default_model_id || ""}
+              onChange={(next) => {
+                const nextModel = models.find(
+                  (m) => m.id === next || m.model_id === next
+                );
+                if (nextModel?.supports_temperature === false) {
+                  onChange({
+                    default_model_id: next,
+                    temperature_preset: "default",
+                    temperature_value: null,
+                  });
+                  return;
+                }
+                onChange({ default_model_id: next });
+              }}
+              options={defaultModelOptions}
               placeholder={
-                activeModels.length === 0
+                defaultModelOptions.length === 0
                   ? "No active models enabled"
                   : "Select an active model..."
               }
-              disabled={activeModels.length === 0}
+              disabled={defaultModelOptions.length === 0}
               className="mt-1.5"
             />
           </div>
@@ -161,12 +199,7 @@ export function AgentOverviewTab({
             <RichSelect
               id="overview-fallback-model"
               ariaLabel="Fallback Model"
-              value={
-                agent.fallback_model_id &&
-                activeModels.some((m) => m.id === agent.fallback_model_id)
-                  ? agent.fallback_model_id
-                  : ""
-              }
+              value={agent.fallback_model_id ?? ""}
               onChange={(next) =>
                 onChange({
                   fallback_model_id: next === "" ? null : next,
@@ -186,19 +219,22 @@ export function AgentOverviewTab({
                 Temperature
               </span>
               <span className="block text-xs text-ink-muted">
-                Lower values yield deterministic responses; higher values increase variation.
+                {supportsTemperature
+                  ? "Lower values yield deterministic responses; higher values increase variation."
+                  : "Uses model default (this model does not support custom temperature)."}
               </span>
             </div>
 
             <SegmentedControl
               ariaLabel="Temperature preset"
-              value={agent.temperature_preset}
+              value={supportsTemperature ? agent.temperature_preset : "default"}
               options={TEMPERATURE_OPTIONS}
               onChange={handleTemperaturePresetChange}
+              disabled={!supportsTemperature}
             />
           </div>
 
-          {agent.temperature_preset === "custom" && (
+          {supportsTemperature && agent.temperature_preset === "custom" && (
             <div className="mt-3 flex items-center gap-3 rounded-md border border-outline bg-surface px-3.5 py-2.5">
               <label
                 htmlFor="overview-custom-temp"

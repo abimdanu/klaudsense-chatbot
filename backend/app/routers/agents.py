@@ -18,7 +18,10 @@ from app.models import (
     ModelConfigORM,
     SkillORM,
 )
-from app.services.folder_service import get_subtree_folder_ids
+from app.services.folder_service import (
+    get_agents_effective_source_ids,
+    get_subtree_folder_ids,
+)
 from app.schemas import (
     AgentBehaviorFlags,
     AgentCreate,
@@ -40,6 +43,17 @@ def _normalize_temperature(preset: str, value: float | None) -> float | None:
     return None
 
 
+async def _enforce_model_temperature_capability(agent: AgentORM, db: AsyncSession) -> None:
+    model_row = await db.get(ModelConfigORM, agent.default_model_id)
+    if model_row is not None and not model_row.supports_temperature:
+        agent.temperature_preset = "default"
+        agent.temperature_value = None
+    else:
+        agent.temperature_value = _normalize_temperature(
+            agent.temperature_preset, agent.temperature_value
+        )
+
+
 async def _get_active_agent(agent_id: str, db: AsyncSession) -> AgentORM | None:
     result = await db.execute(
         select(AgentORM).where(
@@ -51,7 +65,7 @@ async def _get_active_agent(agent_id: str, db: AsyncSession) -> AgentORM | None:
     return result.scalar_one_or_none()
 
 
-def serialize_agent(agent: AgentORM) -> AgentOut:
+def _build_agent_out(agent: AgentORM, effective_knowledge_ids: list[str]) -> AgentOut:
     ordered_skills = sorted(agent.skill_links, key=lambda link: link.position)
     return AgentOut(
         id=agent.id,
@@ -64,13 +78,33 @@ def serialize_agent(agent: AgentORM) -> AgentOut:
         personality_preset=agent.personality_preset,  # type: ignore[arg-type]
         system_prompt=agent.system_prompt,
         behaviors=AgentBehaviorFlags.model_validate(agent.behaviors),
-        enabled_knowledge_ids=[link.source_id for link in agent.knowledge_links if link.is_enabled],
+        enabled_knowledge_ids=effective_knowledge_ids,
+        knowledge_count=len(effective_knowledge_ids),
         enabled_skill_ids=[link.skill_id for link in ordered_skills],
         knowledge_folder_rules={link.folder_id: link.is_enabled for link in agent.folder_links},
         knowledge_overrides={link.source_id: link.is_enabled for link in agent.knowledge_links},
         created_at=agent.created_at,
         updated_at=agent.updated_at,
     )
+
+
+async def serialize_agents(agents: list[AgentORM], db: AsyncSession) -> list[AgentOut]:
+    if not agents:
+        return []
+    effective_map = await get_agents_effective_source_ids(
+        db=db,
+        workspace_id=settings.default_workspace_id,
+        agent_ids=[agent.id for agent in agents],
+    )
+    return [
+        _build_agent_out(agent, effective_map.get(agent.id, []))
+        for agent in agents
+    ]
+
+
+async def serialize_agent(agent: AgentORM, db: AsyncSession) -> AgentOut:
+    serialized = await serialize_agents([agent], db)
+    return serialized[0]
 
 
 @router.get("", response_model=list[AgentOut])
@@ -95,7 +129,21 @@ async def list_agents(
             )
         )
     result = await db.execute(stmt)
-    return [serialize_agent(agent) for agent in result.scalars().all()]
+    return await serialize_agents(list(result.scalars().all()), db)
+
+
+async def _canonicalize_model_ref(raw_ref: str, db: AsyncSession) -> str:
+    row_id = (
+        await db.execute(
+            select(ModelConfigORM.id).where(
+                or_(
+                    ModelConfigORM.id == raw_ref,
+                    func.lower(ModelConfigORM.model_id) == raw_ref.strip().lower(),
+                )
+            )
+        )
+    ).scalar_one_or_none()
+    return row_id or raw_ref
 
 
 async def _resolve_default_model_id(
@@ -103,7 +151,7 @@ async def _resolve_default_model_id(
     db: AsyncSession,
 ) -> str:
     if "default_model_id" in payload.model_fields_set and payload.default_model_id:
-        return payload.default_model_id
+        return await _canonicalize_model_ref(payload.default_model_id, db)
 
     preferred_id = "bedrock/global.amazon.nova-2-lite-v1:0"
     preferred_active = (
@@ -156,8 +204,13 @@ async def create_agent(
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
     default_model_id = await _resolve_default_model_id(payload, db)
+    fallback_model_id = (
+        await _canonicalize_model_ref(payload.fallback_model_id, db)
+        if payload.fallback_model_id
+        else None
+    )
 
-    if payload.fallback_model_id and payload.fallback_model_id == default_model_id:
+    if fallback_model_id and fallback_model_id == default_model_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Fallback model must differ from default model",
@@ -177,7 +230,7 @@ async def create_agent(
         description=(payload.description or "").strip()
         or "Draft agent configuration. Set purpose, model routing, and knowledge grounding.",
         default_model_id=default_model_id,
-        fallback_model_id=payload.fallback_model_id,
+        fallback_model_id=fallback_model_id,
         temperature_preset=payload.temperature_preset,
         temperature_value=normalized_temp,
         personality_preset=payload.personality_preset,
@@ -188,6 +241,7 @@ async def create_agent(
         updated_at=now,
     )
     db.add(agent)
+    await _enforce_model_temperature_capability(agent, db)
     try:
         await db.flush()
         for source_id in payload.enabled_knowledge_ids:
@@ -203,7 +257,7 @@ async def create_agent(
         ) from exc
 
     await db.refresh(agent)
-    return serialize_agent(agent)
+    return await serialize_agent(agent, db)
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
@@ -217,7 +271,7 @@ async def get_agent(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
-    return serialize_agent(agent)
+    return await serialize_agent(agent, db)
 
 
 @router.patch("/{agent_id}", response_model=AgentOut)
@@ -235,6 +289,14 @@ async def update_agent(
         )
 
     updates = payload.model_dump(exclude_unset=True)
+    if "default_model_id" in updates and updates["default_model_id"]:
+        updates["default_model_id"] = await _canonicalize_model_ref(
+            updates["default_model_id"], db
+        )
+    if "fallback_model_id" in updates and updates["fallback_model_id"]:
+        updates["fallback_model_id"] = await _canonicalize_model_ref(
+            updates["fallback_model_id"], db
+        )
     if "name" in updates and updates["name"] is not None:
         candidate_name = updates["name"].strip()
         if not candidate_name:
@@ -273,9 +335,7 @@ async def update_agent(
             detail="Fallback model must differ from default model",
         )
 
-    agent.temperature_value = _normalize_temperature(
-        agent.temperature_preset, agent.temperature_value
-    )
+    await _enforce_model_temperature_capability(agent, db)
     agent.updated_at = datetime.now(timezone.utc)
 
     try:
@@ -293,7 +353,7 @@ async def update_agent(
         ) from exc
 
     await db.refresh(agent)
-    return serialize_agent(agent)
+    return await serialize_agent(agent, db)
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
