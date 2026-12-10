@@ -1083,9 +1083,20 @@ export const api = {
     if (!USE_MOCKS) return requestJson<Conversation[]>("/api/conversations");
     await wait();
     return structuredClone(
-      [...store.conversations].sort((a, b) =>
-        b.updated_at.localeCompare(a.updated_at)
-      )
+      [...store.conversations]
+        .map((conv) => ({
+          ...conv,
+          message_count:
+            store.messages.filter((m) => m.conversation_id === conv.id).length ||
+            conv.message_count,
+          lead_name:
+            mockWidgetLeads.find(
+              (lead) =>
+                lead.agent_id === conv.agent_id &&
+                lead.session_id === conv.session_id
+            )?.name ?? conv.lead_name,
+        }))
+        .sort((a, b) => b.updated_at.localeCompare(a.updated_at))
     );
   },
 
@@ -1109,6 +1120,23 @@ export const api = {
 
   async listConversationMessages(conversationId: string): Promise<Message[]> {
     return this.getConversationMessages(conversationId);
+  },
+
+  async deleteConversation(conversationId: string): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(
+        `/api/conversations/${encodeURIComponent(conversationId)}`,
+        { method: "DELETE" }
+      );
+      return;
+    }
+    await wait(60);
+    store.conversations = store.conversations.filter(
+      (item) => item.id !== conversationId
+    );
+    store.messages = store.messages.filter(
+      (msg) => msg.conversation_id !== conversationId
+    );
   },
 
   async getChannelConfig(): Promise<WebWidgetChannelConfig> {
@@ -1197,12 +1225,15 @@ export const api = {
         agent_name: agent?.name ?? "Kaio Agent",
         channel: payload.is_sandbox ? "sandbox" : "web_widget",
         last_message_preview: reply,
+        message_count: 2,
+        lead_name: null,
         created_at: now,
         updated_at: now,
       };
       store.conversations = [conv, ...store.conversations];
     } else {
       conv.last_message_preview = reply;
+      conv.message_count += 2;
       conv.updated_at = now;
     }
 

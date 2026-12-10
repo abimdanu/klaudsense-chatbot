@@ -151,7 +151,7 @@ export interface AgentWidgetPayload {
 export interface WidgetLead {
   id: string;
   agent_id: string;
-  session_id?: string | null;
+  session_id: string | null;
   name: string;
   contact_info: string;
   company?: string | null;
@@ -177,6 +177,8 @@ export interface Conversation {
   agent_name: string;
   channel: "web_widget" | "sandbox";
   last_message_preview: string;
+  message_count: number;
+  lead_name: string | null;
   updated_at: string;
   created_at: string;
 }

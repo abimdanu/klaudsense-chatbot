@@ -200,6 +200,23 @@ async def test_widget_config_domain_allowlist_chat_leads_and_rate_limit(
     assert leads_list[1]["name"] == "Budi Santoso"
     assert leads_list[1]["company"] == "PT Nusantara Cloud"
 
+    # GET /api/conversations includes message_count & latest lead_name without duplicating rows
+    conv_resp = await client.get("/api/conversations")
+    assert conv_resp.status_code == 200, conv_resp.text
+    matching_convs = [c for c in conv_resp.json() if c["session_id"] == session_id]
+    assert len(matching_convs) == 1
+    assert matching_convs[0]["message_count"] == 4
+    assert matching_convs[0]["lead_name"] == "Sari Dewi"
+
+    # DELETE /api/conversations/{id} removes the conversation while keeping captured leads intact
+    conv_id = matching_convs[0]["id"]
+    del_resp = await client.delete(f"/api/conversations/{conv_id}")
+    assert del_resp.status_code == 204
+    assert (await client.get(f"/api/conversations/{conv_id}/messages")).status_code == 404
+    assert (await client.delete(f"/api/conversations/{conv_id}")).status_code == 404
+    leads_after_del = (await client.get(f"/api/agents/{agent_id}/leads")).json()
+    assert len(leads_after_del) == 2
+
     # Rate limit triggers 429 after 30 requests within 60s
     widget_router.clear_widget_rate_limits()
     for i in range(30):

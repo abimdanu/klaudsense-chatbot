@@ -308,6 +308,8 @@ class ConversationOut(BaseModel):
     agent_name: str
     channel: Literal["web_widget", "sandbox"]
     last_message_preview: str
+    message_count: int = 0
+    lead_name: str | None = None
     updated_at: datetime
     created_at: datetime
 

@@ -211,6 +211,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "I have noted your work email and Jakarta time zone. A solutions architect will send a 30-minute scoping invite shortly.",
+    message_count: 6,
+    lead_name: "Budi Santoso",
     updated_at: "2026-12-03T09:24:00Z",
     created_at: "2026-12-03T09:00:00Z",
   },
@@ -222,6 +224,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "Yes. Primary calls route through Bedrock with automatic fallback to Gemini 2.5 Flash when throttling occurs.",
+    message_count: 4,
+    lead_name: null,
     updated_at: "2026-12-03T08:45:00Z",
     created_at: "2026-12-03T08:40:00Z",
   },
@@ -233,6 +237,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "sandbox",
     last_message_preview:
       "Pilot engagements cover one production web widget, custom RAG ingestion up to 500 documents, and weekly engineering syncs.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-03T07:55:00Z",
     created_at: "2026-12-03T07:52:00Z",
   },
@@ -244,6 +250,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "You can embed the widget via a single deferred script tag with your assigned agent ID.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-02T17:32:00Z",
     created_at: "2026-12-02T17:28:00Z",
   },
@@ -255,6 +263,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "Strict RAG grounding restricts replies to enabled Knowledge sources and suppresses unverified claims.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-02T16:18:00Z",
     created_at: "2026-12-02T16:15:00Z",
   },
@@ -266,6 +276,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "sandbox",
     last_message_preview:
       "Temperature is pinned to Precise (0.1) for deterministic architecture answers.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-02T15:10:00Z",
     created_at: "2026-12-02T15:07:00Z",
   },
@@ -277,6 +289,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "AWS Bedrock runs inside your regional VPC boundary with private knowledge indexing.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-02T13:44:00Z",
     created_at: "2026-12-02T13:40:00Z",
   },
@@ -288,6 +302,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "We can scope multi-team workspaces and WhatsApp routing during Phase 2.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-02T11:20:00Z",
     created_at: "2026-12-02T11:16:00Z",
   },
@@ -299,6 +315,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "sandbox",
     last_message_preview:
       "Objection Handling and Enterprise Discovery skills are both active in this test turn.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-01T18:05:00Z",
     created_at: "2026-12-01T18:02:00Z",
   },
@@ -310,6 +328,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "Both PDF and plain-text sources are chunked and immediately toggleable per agent.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-01T15:30:00Z",
     created_at: "2026-12-01T15:26:00Z",
   },
@@ -321,6 +341,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "web_widget",
     last_message_preview:
       "Typical pilot onboarding wraps in 2 to 4 weeks depending on VPC security review.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-12-01T10:14:00Z",
     created_at: "2026-12-01T10:10:00Z",
   },
@@ -332,6 +354,8 @@ export const SEED_CONVERSATIONS: Conversation[] = [
     channel: "sandbox",
     last_message_preview:
       "Fallback model routing switches cleanly without dropping conversation state.",
+    message_count: 2,
+    lead_name: null,
     updated_at: "2026-11-30T16:50:00Z",
     created_at: "2026-11-30T16:47:00Z",
   },
