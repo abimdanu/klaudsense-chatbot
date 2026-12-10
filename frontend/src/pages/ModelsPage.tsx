@@ -5,6 +5,7 @@ import { Tooltip } from "../components/Tooltip";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type {
   DiscoveredBedrockModel,
@@ -41,6 +42,7 @@ function matchVendorOption(rawProvider: string): string {
 }
 
 export function ModelsPage() {
+  const toast = useToast();
   const [models, setModels] = useState<ModelConfig[]>([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState<string | null>(null);
@@ -238,10 +240,14 @@ export function ModelsPage() {
       }
       await loadModels();
       setModalOpen(false);
-    } catch (err) {
-      setModalError(
-        err instanceof Error ? err.message : "Failed to save model."
+      toast.success(
+        editingModel ? "Model updated" : "Model registered",
+        nameInput.trim()
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to save model.";
+      setModalError(msg);
+      toast.error("Failed to save model", msg);
     } finally {
       setSubmitting(false);
     }
@@ -256,10 +262,15 @@ export function ModelsPage() {
       setModels((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to update model status."
+      toast.success(
+        updated.is_active ? "Model activated" : "Model deactivated",
+        updated.display_name
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to update model status.";
+      setError(msg);
+      toast.error("Failed to update model", msg);
     } finally {
       setBusyId(null);
     }
@@ -267,16 +278,18 @@ export function ModelsPage() {
 
   async function handleConfirmDelete() {
     if (!deleteTarget || deleting) return;
+    const targetName = deleteTarget.display_name;
     setDeleting(true);
     setDeleteError(null);
     try {
       await api.deleteModel(deleteTarget.id);
       setModels((prev) => prev.filter((item) => item.id !== deleteTarget.id));
       setDeleteTarget(null);
+      toast.success("Model deleted", targetName);
     } catch (err) {
-      setDeleteError(
-        err instanceof Error ? err.message : "Failed to delete model."
-      );
+      const msg = err instanceof Error ? err.message : "Failed to delete model.";
+      setDeleteError(msg);
+      toast.error("Failed to delete model", msg);
     } finally {
       setDeleting(false);
     }

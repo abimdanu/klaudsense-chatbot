@@ -17,6 +17,7 @@ import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesCo
 import { SkillLinkedAgentsTab } from "../components/skills/SkillLinkedAgentsTab";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
 import { DangerZone } from "../components/ui/DangerZone";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Agent, Skill } from "../types/kaio";
 import { formatDateTime, formatWordCharCount } from "../utils/format";
@@ -40,6 +41,7 @@ export function SkillDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
   const { registerGuard } = useUnsavedNavigationGuard();
 
   const rawTab = searchParams.get("tab") as SkillDetailTab | null;
@@ -202,10 +204,13 @@ export function SkillDetailPage() {
       setSavedSkill(updated);
       setDraft(updated);
       setJustSaved(true);
+      toast.success("Skill saved", updated.name);
       window.setTimeout(() => setJustSaved(false), 2500);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save skill.");
+      const msg = err instanceof Error ? err.message : "Failed to save skill.";
+      setError(msg);
+      toast.error("Failed to save skill", msg);
       return false;
     } finally {
       setSaving(false);
@@ -269,10 +274,15 @@ export function SkillDetailPage() {
       setDraft((prev) =>
         prev ? { ...prev, agent_count: nextLinkedCount } : prev
       );
-    } catch (err) {
-      setAgentsError(
-        err instanceof Error ? err.message : "Failed to update agent link."
+      const agentName = agents.find((a) => a.id === agentId)?.name;
+      toast.success(
+        result.is_enabled ? "Skill linked" : "Skill unlinked",
+        agentName
       );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Failed to update agent link.";
+      setAgentsError(msg);
+      toast.error("Failed to update agent link", msg);
     } finally {
       setTogglingAgentId(null);
     }
@@ -280,14 +290,18 @@ export function SkillDetailPage() {
 
   async function handleConfirmDelete() {
     if (!draft || deleting) return;
+    const skillName = draft.name;
     setDeleting(true);
     setError(null);
     try {
       await api.deleteSkill(draft.id);
       registerGuard(null);
+      toast.success("Skill deleted", skillName);
       navigate("/skills");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete skill.");
+      const msg = err instanceof Error ? err.message : "Failed to delete skill.";
+      setError(msg);
+      toast.error("Failed to delete skill", msg);
       setDeleting(false);
     }
   }

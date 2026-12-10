@@ -5,6 +5,7 @@ import { Tooltip } from "../components/Tooltip";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { EmptyState } from "../components/ui/EmptyState";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Skill } from "../types/kaio";
 import { formatShortDate, toKebabSlug } from "../utils/format";
@@ -31,6 +32,7 @@ function SkillsEmptyGraphic() {
 
 export function SkillsPage() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [allSkills, setAllSkills] = useState<Skill[]>([]);
   const [skills, setSkills] = useState<Skill[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
@@ -182,10 +184,11 @@ export function SkillsPage() {
       setAllSkills((prev) => [created, ...prev]);
       setSkills((prev) => [created, ...prev]);
       setModalOpen(false);
+      toast.success("Skill created", created.name);
     } catch (err) {
-      setModalError(
-        err instanceof Error ? err.message : "Failed to save skill."
-      );
+      const msg = err instanceof Error ? err.message : "Failed to save skill.";
+      setModalError(msg);
+      toast.error("Failed to create skill", msg);
     } finally {
       setSubmitting(false);
     }
@@ -194,6 +197,7 @@ export function SkillsPage() {
   async function handleConfirmDelete() {
     if (!deleteTarget || deletingId) return;
     const targetId = deleteTarget.id;
+    const targetName = deleteTarget.name;
     setDeletingId(targetId);
     setError(null);
     try {
@@ -201,9 +205,12 @@ export function SkillsPage() {
       setAllSkills((prev) => prev.filter((item) => item.id !== targetId));
       setSkills((prev) => prev.filter((item) => item.id !== targetId));
       setDeleteTarget(null);
+      toast.success("Skill deleted", targetName);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete skill.");
+      const msg = err instanceof Error ? err.message : "Failed to delete skill.";
+      setError(msg);
       setDeleteTarget(null);
+      toast.error("Failed to delete skill", msg);
     } finally {
       setDeletingId(null);
     }

@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { X } from "lucide-react";
+import { Info, Trash2, X } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
+import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { MarkdownMessage } from "../components/ui/MarkdownMessage";
+import { useToast } from "../components/ui/ToastProvider";
 import { SegmentedControl, type SegmentedOption } from "../components/ui/SegmentedControl";
 import { Tooltip } from "../components/Tooltip";
 import { api } from "../lib/api";
@@ -74,14 +78,43 @@ function ChannelBadge({ channel }: { channel: Conversation["channel"] }) {
   );
 }
 
+function LeadBadge({ leadName }: { leadName: string }) {
+  return (
+    <span className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-emerald-300">
+      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+      <span className="truncate">LEAD · {leadName}</span>
+    </span>
+  );
+}
+
 export function ConversationsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
+  const sessionParam = searchParams.get("session")?.trim() || null;
+
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [filter, setFilter] = useState<ChannelFilter>("all");
+  const [hideShort, setHideShort] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
   const [loadingMessages, setLoadingMessages] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sessionMissingNotice, setSessionMissingNotice] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const clearSessionParam = useCallback(() => {
+    setSearchParams(
+      (prev) => {
+        if (!prev.has("session")) return prev;
+        const next = new URLSearchParams(prev);
+        next.delete("session");
+        return next;
+      },
+      { replace: true }
+    );
+  }, [setSearchParams]);
 
   const loadConversations = useCallback(async () => {
     setLoadingList(true);
@@ -103,16 +136,84 @@ export function ConversationsPage() {
     void loadConversations();
   }, [loadConversations]);
 
+  useEffect(() => {
+    if (loadingList || !sessionParam) return;
+    const match = conversations.find((conv) => conv.session_id === sessionParam);
+    if (match) {
+      setFilter((prev) =>
+        prev === "all" || prev === match.channel ? prev : "all"
+      );
+      setSelectedId(match.id);
+      setSessionMissingNotice(null);
+    } else {
+      setSessionMissingNotice(
+        `No chat transcript was found for session "${sessionParam}".`
+      );
+    }
+  }, [loadingList, sessionParam, conversations]);
+
   const filteredConversations = useMemo(() => {
-    if (filter === "all") return conversations;
-    return conversations.filter((conv) => conv.channel === filter);
-  }, [conversations, filter]);
+    return conversations.filter((conv) => {
+      if (filter !== "all" && conv.channel !== filter) return false;
+      if (
+        hideShort &&
+        conv.message_count <= 2 &&
+        conv.session_id !== sessionParam
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [conversations, filter, hideShort, sessionParam]);
+
+  const hiddenShortCount = useMemo(() => {
+    return conversations.filter((conv) => {
+      if (filter !== "all" && conv.channel !== filter) return false;
+      return conv.message_count <= 2 && conv.session_id !== sessionParam;
+    }).length;
+  }, [conversations, filter, sessionParam]);
 
   const selectedConversation = useMemo(
     () =>
       filteredConversations.find((conv) => conv.id === selectedId) ?? null,
     [filteredConversations, selectedId]
   );
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    setError(null);
+
+    try {
+      await api.deleteConversation(target.id);
+      const currentIdx = filteredConversations.findIndex((c) => c.id === target.id);
+      const remainingVisible = filteredConversations.filter((c) => c.id !== target.id);
+      const nextSelected =
+        remainingVisible.length > 0
+          ? remainingVisible[Math.min(Math.max(currentIdx, 0), remainingVisible.length - 1)]
+          : null;
+
+      setConversations((prev) => prev.filter((c) => c.id !== target.id));
+      if (selectedId === target.id) {
+        setMessages([]);
+        setSelectedId(nextSelected?.id ?? null);
+      }
+      if (sessionParam === target.session_id) {
+        clearSessionParam();
+      }
+      setDeleteTarget(null);
+      toast.success("Session deleted", target.session_id);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to delete conversation.";
+      setError(msg);
+      setDeleteTarget(null);
+      toast.error("Failed to delete session", msg);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   useEffect(() => {
     let active = true;
@@ -171,14 +272,46 @@ export function ConversationsPage() {
             value={filter}
             options={FILTER_OPTIONS}
             onChange={(next) => {
+              clearSessionParam();
               setFilter(next);
-              const firstMatch =
-                next === "all"
-                  ? conversations[0]
-                  : conversations.find((c) => c.channel === next);
+              const firstMatch = conversations.find(
+                (c) =>
+                  (next === "all" || c.channel === next) &&
+                  (!hideShort || c.message_count > 2)
+              );
               setSelectedId(firstMatch?.id ?? null);
             }}
           />
+
+          <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-ink-muted transition-colors hover:text-ink">
+            <span className="flex items-center gap-2">
+              <input
+                type="checkbox"
+                checked={hideShort}
+                onChange={(e) => {
+                  const nextHide = e.target.checked;
+                  setHideShort(nextHide);
+                  const nextList = conversations.filter((c) => {
+                    if (filter !== "all" && c.channel !== filter) return false;
+                    if (nextHide && c.message_count <= 2 && c.session_id !== sessionParam) {
+                      return false;
+                    }
+                    return true;
+                  });
+                  if (!nextList.some((c) => c.id === selectedId)) {
+                    setSelectedId(nextList[0]?.id ?? null);
+                  }
+                }}
+                className="h-3.5 w-3.5 rounded border-outline bg-card accent-[#216CFD]"
+              />
+              <span>Hide 1-turn chats</span>
+            </span>
+            {hiddenShortCount > 0 && (
+              <span className="font-mono text-[10px] text-slate-400 tabular-nums">
+                {hiddenShortCount}
+              </span>
+            )}
+          </label>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto divide-y divide-outline">
@@ -213,7 +346,11 @@ export function ConversationsPage() {
                 <button
                   key={conv.id}
                   type="button"
-                  onClick={() => setSelectedId(conv.id)}
+                  onClick={() => {
+                    clearSessionParam();
+                    setSessionMissingNotice(null);
+                    setSelectedId(conv.id);
+                  }}
                   className={`block w-full px-4 py-3.5 text-left transition-colors duration-100 ${
                     active ? "bg-active-nav" : "hover:bg-elevated"
                   }`}
@@ -225,12 +362,21 @@ export function ConversationsPage() {
                     </span>
                   </div>
 
-                  <p className="mt-2 truncate font-mono text-[11px] font-medium text-ink">
-                    {conv.session_id}
-                  </p>
-                  <p className="mt-0.5 truncate text-xs font-medium text-ink-muted">
-                    {conv.agent_name}
-                  </p>
+                  <div className="mt-2 flex items-center justify-between gap-2">
+                    <p className="min-w-0 truncate font-mono text-[11px] font-medium text-ink">
+                      {conv.session_id}
+                    </p>
+                    {conv.lead_name && <LeadBadge leadName={conv.lead_name} />}
+                  </div>
+
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <p className="min-w-0 truncate text-xs font-medium text-ink-muted">
+                      {conv.agent_name}
+                    </p>
+                    <span className="shrink-0 font-mono text-[10px] text-slate-400 tabular-nums">
+                      {conv.message_count} {conv.message_count === 1 ? "msg" : "msgs"}
+                    </span>
+                  </div>
                   <p className="mt-1.5 line-clamp-2 text-xs leading-4.5 text-ink-muted">
                     {conv.last_message_preview}
                   </p>
@@ -253,6 +399,33 @@ export function ConversationsPage() {
           </div>
         )}
 
+        {sessionMissingNotice && (
+          <div
+            role="status"
+            className="mx-4 mt-4 flex items-center justify-between gap-3 rounded-lg border border-primary/30 bg-card px-4 py-2.5 text-[13px] text-slate-200"
+          >
+            <div className="flex items-center gap-2">
+              <Info
+                className="h-4 w-4 shrink-0 text-primary"
+                strokeWidth={1.5}
+                aria-hidden="true"
+              />
+              <span>{sessionMissingNotice}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setSessionMissingNotice(null);
+                clearSessionParam();
+              }}
+              aria-label="Dismiss notice"
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-ink-muted transition-colors hover:bg-elevated hover:text-ink"
+            >
+              <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
         {!selectedConversation ? (
           <div className="flex flex-1 items-center justify-center">
             <EmptyState
@@ -270,6 +443,9 @@ export function ConversationsPage() {
                     {selectedConversation.session_id}
                   </span>
                   <ChannelBadge channel={selectedConversation.channel} />
+                  {selectedConversation.lead_name && (
+                    <LeadBadge leadName={selectedConversation.lead_name} />
+                  )}
                 </div>
                 <p className="mt-0.5 text-xs text-ink-muted">
                   Agent:{" "}
@@ -279,16 +455,33 @@ export function ConversationsPage() {
                 </p>
               </div>
 
-              <Tooltip content="Close transcript" side="left">
-                <button
-                  type="button"
-                  onClick={() => setSelectedId(null)}
-                  aria-label="Close transcript"
-                  className="flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
-                >
-                  <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
-                </button>
-              </Tooltip>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Tooltip content="Delete session" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => setDeleteTarget(selectedConversation)}
+                    disabled={deleting}
+                    aria-label="Delete session"
+                    className={`flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+
+                <Tooltip content="Close transcript" side="left">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearSessionParam();
+                      setSelectedId(null);
+                    }}
+                    aria-label="Close transcript"
+                    className="flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-ink"
+                  >
+                    <X className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+                </Tooltip>
+              </div>
             </header>
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
@@ -314,13 +507,13 @@ export function ConversationsPage() {
                     return (
                       <div
                         key={message.id}
-                        className={`flex ${isUser ? "justify-end" : "justify-start"}`}
+                        className={`flex ${isUser ? "justify-start" : "justify-end"}`}
                       >
                         <div
                           className={`max-w-[82%] rounded-lg border px-4 py-3 text-[13px] leading-5 text-ink ${
                             isUser
-                              ? "border-active-nav-border bg-bubble-user"
-                              : "border-outline bg-card"
+                              ? "border-outline bg-card"
+                              : "border-active-nav-border bg-bubble-user"
                           }`}
                         >
                           <div className="mb-1.5 flex items-center justify-between gap-4 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
@@ -375,6 +568,18 @@ export function ConversationsPage() {
           </>
         )}
       </section>
+      <DeleteConfirmModal
+        open={deleteTarget !== null}
+        title="Delete session"
+        targetName={deleteTarget?.session_id ?? ""}
+        description="All messages in this session will be permanently deleted. Any captured leads remain untouched."
+        confirmLabel="Delete session"
+        isDeleting={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

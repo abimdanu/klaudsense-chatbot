@@ -24,6 +24,7 @@ import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
 import { EmptyState } from "../components/ui/EmptyState";
 import { SourceStatusDot } from "../components/ui/SourceStatusDot";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { KnowledgeFolder, KnowledgeSource } from "../types/kaio";
 import { formatDocCount, formatSourceMeta } from "../utils/format";
@@ -74,6 +75,7 @@ function KnowledgeEmptyGraphic() {
 }
 
 export function KnowledgePage() {
+  const toast = useToast();
   const [sources, setSources] = useState<KnowledgeSource[]>([]);
   const [folders, setFolders] = useState<KnowledgeFolder[]>([]);
   const [loading, setLoading] = useState(true);
@@ -331,6 +333,12 @@ export function KnowledgePage() {
           max_pages: 15,
         });
         setSources((prev) => [...imported, ...prev]);
+        toast.success(
+          imported.length > 1
+            ? `Imported ${imported.length} pages`
+            : "URL source added",
+          imported[0]?.title ?? urlInput.trim()
+        );
       } else {
         const created =
           mode === "pdf" && selectedFile
@@ -347,15 +355,17 @@ export function KnowledgePage() {
                 folder_id: folderId,
               });
         setSources((prev) => [created, ...prev]);
+        toast.success("Knowledge source added", created.title);
       }
       if (folderId) {
         setCollapsedFolders((prev) => ({ ...prev, [folderId]: false }));
       }
       setModalOpen(false);
     } catch (err) {
-      setModalError(
-        err instanceof Error ? err.message : "Failed to add knowledge source."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to add knowledge source.";
+      setModalError(msg);
+      toast.error("Failed to add knowledge source", msg);
     } finally {
       setSubmitting(false);
     }
@@ -370,10 +380,12 @@ export function KnowledgePage() {
       setSources((prev) =>
         prev.map((item) => (item.id === updated.id ? updated : item))
       );
+      toast.success("URL re-synced", updated.title);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to re-sync URL source."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to re-sync URL source.";
+      setError(msg);
+      toast.error("Failed to re-sync URL", msg);
       try {
         const refreshed = await api.getKnowledge(trimmedQuery);
         setSources(refreshed);
@@ -409,6 +421,7 @@ export function KnowledgePage() {
             [created.parent_id as string]: false,
           }));
         }
+        toast.success("Folder created", created.name);
       } else if (folderModalMode === "rename" && activeFolder) {
         const updated = await api.updateKnowledgeFolder(activeFolder.id, {
           name: folderNameInput.trim(),
@@ -416,6 +429,7 @@ export function KnowledgePage() {
         setFolders((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item))
         );
+        toast.success("Folder renamed", updated.name);
       } else if (folderModalMode === "move" && activeFolder) {
         const updated = await api.updateKnowledgeFolder(activeFolder.id, {
           parent_id: folderParentInput || null,
@@ -423,12 +437,14 @@ export function KnowledgePage() {
         setFolders((prev) =>
           prev.map((item) => (item.id === updated.id ? updated : item))
         );
+        toast.success("Folder moved", updated.name);
       }
       setFolderModalOpen(false);
     } catch (err) {
-      setFolderModalError(
-        err instanceof Error ? err.message : "Failed to save folder changes."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to save folder changes.";
+      setFolderModalError(msg);
+      toast.error("Failed to save folder", msg);
     } finally {
       setFolderSubmitting(false);
     }
@@ -473,10 +489,12 @@ export function KnowledgePage() {
         setCollapsedFolders((prev) => ({ ...prev, [moveDocFolderId]: false }));
       }
       setMoveDocTarget(null);
+      toast.success("Document moved", updated.title);
     } catch (err) {
-      setMoveDocError(
-        err instanceof Error ? err.message : "Failed to move knowledge source."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to move knowledge source.";
+      setMoveDocError(msg);
+      toast.error("Failed to move document", msg);
     } finally {
       setMoveDocSubmitting(false);
     }
@@ -492,20 +510,28 @@ export function KnowledgePage() {
         setFolders((prev) =>
           prev.filter((item) => item.id !== deleteTarget.folder.id)
         );
+        toast.success("Folder deleted", deleteTarget.folder.name);
       } else {
         await api.deleteKnowledge(deleteTarget.source.id);
         setSources((prev) =>
           prev.filter((item) => item.id !== deleteTarget.source.id)
         );
+        toast.success("Document deleted", deleteTarget.source.title);
       }
       setDeleteTarget(null);
     } catch (err) {
-      setDeleteModalError(
+      const msg =
         err instanceof Error
           ? err.message
           : deleteTarget.kind === "folder"
             ? "Failed to delete knowledge folder."
-            : "Failed to delete knowledge source."
+            : "Failed to delete knowledge source.";
+      setDeleteModalError(msg);
+      toast.error(
+        deleteTarget.kind === "folder"
+          ? "Failed to delete folder"
+          : "Failed to delete document",
+        msg
       );
     } finally {
       setIsDeleting(false);

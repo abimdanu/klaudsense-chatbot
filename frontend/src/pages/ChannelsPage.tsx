@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Globe, MessageCircle, Share2 } from "lucide-react";
 import { RichSelect } from "../components/RichSelect";
 import { Tooltip } from "../components/Tooltip";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Agent } from "../types/kaio";
 
 export function ChannelsPage() {
+  const toast = useToast();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [assignedAgentId, setAssignedAgentId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -51,11 +53,13 @@ export function ChannelsPage() {
     try {
       await api.updateChannelConfig({ assigned_agent_id: nextAgentId });
       setSavedNotice(true);
+      toast.success("Channel agent updated");
       window.setTimeout(() => setSavedNotice(false), 2000);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to save widget agent."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to save widget agent.";
+      setError(msg);
+      toast.error("Failed to update channel", msg);
     } finally {
       setSavingAgent(false);
     }

@@ -23,6 +23,7 @@ import { Tooltip } from "../components/Tooltip";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
 import { DangerZone } from "../components/ui/DangerZone";
+import { useToast } from "../components/ui/ToastProvider";
 import { AgentEmbedTab } from "../components/agents/AgentEmbedTab";
 import { AgentLeadsTab } from "../components/agents/AgentLeadsTab";
 import { AgentOverviewTab } from "../components/agents/AgentOverviewTab";
@@ -87,6 +88,7 @@ export function AgentDetailPage() {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
   const { registerGuard } = useUnsavedNavigationGuard();
   const [savedAgent, setSavedAgent] = useState<Agent | null>(null);
   const [draft, setDraft] = useState<Agent | null>(null);
@@ -354,11 +356,12 @@ export function AgentDetailPage() {
       );
       setEditingHeaderName(false);
       setJustSaved(true);
+      toast.success("Agent renamed", updated.name);
       window.setTimeout(() => setJustSaved(false), 2500);
     } catch (err) {
-      setRenameError(
-        err instanceof Error ? err.message : "Failed to rename agent."
-      );
+      const msg = err instanceof Error ? err.message : "Failed to rename agent.";
+      setRenameError(msg);
+      toast.error("Failed to rename agent", msg);
     } finally {
       setRenamingHeader(false);
     }
@@ -401,10 +404,14 @@ export function AgentDetailPage() {
       setSavedAgent(updated);
       setDraft(updated);
       setJustSaved(true);
+      toast.success("Agent saved", updated.name);
       window.setTimeout(() => setJustSaved(false), 2500);
       return true;
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to save agent changes.");
+      const msg =
+        err instanceof Error ? err.message : "Failed to save agent changes.";
+      setError(msg);
+      toast.error("Failed to save agent", msg);
       return false;
     } finally {
       setSaving(false);
@@ -468,10 +475,16 @@ export function AgentDetailPage() {
       };
       setSavedAgent(applyToggle);
       setDraft(applyToggle);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to update knowledge toggle."
+      const sourceTitle = knowledgeSources.find((src) => src.id === targetId)?.title;
+      toast.success(
+        result.is_enabled ? "Knowledge enabled" : "Knowledge disabled",
+        sourceTitle
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to update knowledge toggle.";
+      setError(msg);
+      toast.error("Failed to update knowledge", msg);
     } finally {
       setBusyToggleId(null);
     }
@@ -523,10 +536,16 @@ export function AgentDetailPage() {
       };
       setSavedAgent(applyFolderRule);
       setDraft(applyFolderRule);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to update folder rule."
+      const folderName = knowledgeFolders.find((f) => f.id === folderId)?.name;
+      toast.success(
+        enabled ? "Folder enabled" : "Folder disabled",
+        folderName
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to update folder rule.";
+      setError(msg);
+      toast.error("Failed to update folder access", msg);
     } finally {
       setBusyToggleId(null);
     }
@@ -553,8 +572,16 @@ export function AgentDetailPage() {
       };
       setSavedAgent(applyToggle);
       setDraft(applyToggle);
+      const skillName = skills.find((s) => s.id === targetId)?.name;
+      toast.success(
+        result.is_enabled ? "Skill attached" : "Skill detached",
+        skillName
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to update skill toggle.");
+      const msg =
+        err instanceof Error ? err.message : "Failed to update skill toggle.";
+      setError(msg);
+      toast.error("Failed to update skill", msg);
     } finally {
       setBusyToggleId(null);
     }
@@ -562,14 +589,18 @@ export function AgentDetailPage() {
 
   async function handleConfirmDeleteAgent() {
     if (!draft || deleting) return;
+    const agentName = savedAgent?.name || draft.name || "Untitled Agent";
     setDeleting(true);
     setError(null);
     try {
       await api.deleteAgent(draft.id);
       registerGuard(null);
+      toast.success("Agent deleted", agentName);
       navigate("/agents");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete agent.");
+      const msg = err instanceof Error ? err.message : "Failed to delete agent.";
+      setError(msg);
+      toast.error("Failed to delete agent", msg);
       setDeleting(false);
     }
   }

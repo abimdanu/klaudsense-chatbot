@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Plus, RefreshCw, Search, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { AgentCard } from "../components/agents/AgentCard";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Agent } from "../types/kaio";
 
@@ -49,6 +50,7 @@ function UnpluggedCircuitGraphic() {
 
 export function AgentsListPage() {
   const navigate = useNavigate();
+  const toast = useToast();
   const [agents, setAgents] = useState<Agent[]>([]);
   const [knowledgeCount, setKnowledgeCount] = useState(0);
   const [skillsCount, setSkillsCount] = useState(0);
@@ -144,11 +146,12 @@ export function AgentsListPage() {
     setActionError(null);
     try {
       const created = await api.createAgent({ name: getNextUntitledName() });
+      toast.success("Agent created", created.name);
       navigate(`/agents/${created.id}`);
     } catch (err) {
-      setActionError(
-        err instanceof Error ? err.message : "Failed to create agent."
-      );
+      const msg = err instanceof Error ? err.message : "Failed to create agent.";
+      setActionError(msg);
+      toast.error("Failed to create agent", msg);
       setCreating(false);
     }
   }

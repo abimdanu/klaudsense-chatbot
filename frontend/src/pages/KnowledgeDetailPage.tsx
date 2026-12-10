@@ -15,6 +15,7 @@ import {
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
+import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { KnowledgeFolder, KnowledgeSourceDetail } from "../types/kaio";
 import { formatDateTime, formatWordCharCount } from "../utils/format";
@@ -38,6 +39,7 @@ export function KnowledgeDetailPage() {
   const { sourceId } = useParams<{ sourceId: string }>();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const toast = useToast();
 
   const rawTab = searchParams.get("tab") as KnowledgeDetailTab | null;
   const activeTab: KnowledgeDetailTab =
@@ -117,10 +119,12 @@ export function KnowledgeDetailPage() {
     try {
       await api.syncKnowledgeSource(detail.id);
       await loadDetail();
+      toast.success("URL re-synced", detail.title);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to re-sync URL source."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to re-sync URL source.";
+      setError(msg);
+      toast.error("Failed to re-sync URL", msg);
       await loadDetail();
     } finally {
       setSyncing(false);
@@ -132,6 +136,7 @@ export function KnowledgeDetailPage() {
     try {
       await navigator.clipboard.writeText(fullContent);
       setCopied(true);
+      toast.info("Content copied", detail?.title);
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       // Clipboard write requires secure context or permission
@@ -177,10 +182,15 @@ export function KnowledgeDetailPage() {
       setDetail(updated);
       setIsEditing(false);
       await loadDetail(false);
-    } catch (err) {
-      setSaveError(
-        err instanceof Error ? err.message : "Failed to save knowledge source."
+      toast.success(
+        "Saved & re-indexed",
+        `${updated.title} · ${updated.chunk_count} ${updated.chunk_count === 1 ? "chunk" : "chunks"}`
       );
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to save knowledge source.";
+      setSaveError(msg);
+      toast.error("Failed to save document", msg);
     } finally {
       setSaving(false);
     }
@@ -188,16 +198,19 @@ export function KnowledgeDetailPage() {
 
   async function handleConfirmDelete() {
     if (!detail || deleting) return;
+    const title = detail.title;
     setDeleting(true);
     setError(null);
     try {
       await api.deleteKnowledge(detail.id);
       setDeleteModalOpen(false);
+      toast.success("Document deleted", title);
       navigate("/knowledge");
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to delete knowledge source."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to delete knowledge source.";
+      setError(msg);
+      toast.error("Failed to delete document", msg);
       setDeleting(false);
       setDeleteModalOpen(false);
     }

@@ -10,6 +10,7 @@ import {
 import { api, getWidgetScriptOrigin } from "../../lib/api";
 import type { Agent } from "../../types/kaio";
 import { Tooltip } from "../Tooltip";
+import { useToast } from "../ui/ToastProvider";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
 interface AgentEmbedTabProps {
@@ -20,6 +21,7 @@ interface AgentEmbedTabProps {
 const DEFAULT_SUBTITLE = "AI, Cloud & Cybersecurity Advisory";
 
 export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
+  const toast = useToast();
   const [widgetEnabled, setWidgetEnabled] = useState(Boolean(agent.widget_enabled));
   const [widgetTitle, setWidgetTitle] = useState(agent.widget_title ?? "");
   const [widgetSubtitle, setWidgetSubtitle] = useState(
@@ -83,10 +85,12 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
       });
       setWidgetEnabled(Boolean(updated.widget_enabled));
       onAgentUpdated(updated);
+      toast.success(nextEnabled ? "Widget enabled" : "Widget disabled", previewTitle);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to update widget status."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to update widget status.";
+      setError(msg);
+      toast.error("Failed to update widget status", msg);
     } finally {
       setToggling(false);
     }
@@ -109,11 +113,13 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
       });
       onAgentUpdated(updated);
       setSavedNotice(true);
+      toast.success("Widget settings saved", previewTitle);
       window.setTimeout(() => setSavedNotice(false), 2200);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to save widget settings."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to save widget settings.";
+      setError(msg);
+      toast.error("Failed to save widget settings", msg);
     } finally {
       setSaving(false);
     }
@@ -128,10 +134,12 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
         regenerate_key: true,
       });
       onAgentUpdated(updated);
+      toast.success("Widget key regenerated", updated.widget_key ?? undefined);
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to regenerate widget key."
-      );
+      const msg =
+        err instanceof Error ? err.message : "Failed to regenerate widget key.";
+      setError(msg);
+      toast.error("Failed to regenerate key", msg);
     } finally {
       setRegenerating(false);
     }
@@ -141,6 +149,7 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
     try {
       await navigator.clipboard.writeText(embedSnippet);
       setCopied(true);
+      toast.info("Embed snippet copied", "Ready to paste before </body>");
       window.setTimeout(() => setCopied(false), 1800);
     } catch {
       setError("Clipboard access was blocked by the browser.");
@@ -338,14 +347,14 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
               </p>
             </div>
 
-            <div className="flex items-center gap-2">
-              <Tooltip content="Regenerate public widget key">
+            <div className="flex items-center gap-1.5">
+              <Tooltip content="Regenerate widget key" side="top">
                 <button
                   type="button"
                   onClick={() => void handleRegenerateKey()}
                   disabled={regenerating}
                   aria-label="Regenerate widget key"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-[#0B0E17] text-ink-muted transition-colors hover:border-[#2E3650] hover:text-ink disabled:opacity-50"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-white disabled:opacity-50"
                 >
                   <RefreshCw
                     className={`h-3.5 w-3.5 ${regenerating ? "animate-spin text-primary" : ""}`}
@@ -355,26 +364,28 @@ export function AgentEmbedTab({ agent, onAgentUpdated }: AgentEmbedTabProps) {
                 </button>
               </Tooltip>
 
-              <button
-                type="button"
-                onClick={() => void handleCopySnippet()}
-                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-outline bg-[#0B0E17] px-2.5 text-xs font-medium text-ink transition-colors hover:border-[#2E3650] hover:bg-elevated"
-              >
-                {copied ? (
-                  <Check
-                    className="h-3.5 w-3.5 text-success"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Copy
-                    className="h-3.5 w-3.5 text-ink-muted"
-                    strokeWidth={1.5}
-                    aria-hidden="true"
-                  />
-                )}
-                {copied ? "Copied" : "Copy"}
-              </button>
+              <Tooltip content={copied ? "Copied!" : "Copy embed snippet"} side="top">
+                <button
+                  type="button"
+                  onClick={() => void handleCopySnippet()}
+                  aria-label={copied ? "Copied embed snippet" : "Copy embed snippet"}
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-white"
+                >
+                  {copied ? (
+                    <Check
+                      className="h-3.5 w-3.5 text-success"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <Copy
+                      className="h-3.5 w-3.5"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+              </Tooltip>
             </div>
           </div>
 
