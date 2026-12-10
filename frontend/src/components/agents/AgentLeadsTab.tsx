@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react";
-import { RefreshCw, Search, UserPlus } from "lucide-react";
+import { MessageSquare, RefreshCw, Search, UserPlus } from "lucide-react";
 import type { WidgetLead } from "../../types/kaio";
 import { formatDateTime } from "../../utils/format";
 import { Tooltip } from "../Tooltip";
 import { EmptyState } from "../ui/EmptyState";
+import { LeadChatModal } from "./LeadChatModal";
 
 interface AgentLeadsTabProps {
   leads: WidgetLead[];
@@ -19,6 +20,7 @@ export function AgentLeadsTab({
   onRefresh,
 }: AgentLeadsTabProps) {
   const [query, setQuery] = useState("");
+  const [selectedLead, setSelectedLead] = useState<WidgetLead | null>(null);
 
   const filteredLeads = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -117,6 +119,7 @@ export function AgentLeadsTab({
                 <th className="px-4 py-3">Company</th>
                 <th className="px-4 py-3">Notes</th>
                 <th className="px-4 py-3 text-right">Submitted</th>
+                <th className="px-4 py-3 text-right">Action</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-outline">
@@ -150,12 +153,37 @@ export function AgentLeadsTab({
                       {formatDateTime(lead.created_at)}
                     </span>
                   </td>
+                  <td className="px-4 py-3.5 text-right align-top">
+                    {lead.session_id ? (
+                      <Tooltip content="View chat" side="top">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedLead(lead)}
+                          aria-label={`View chat for ${lead.name}`}
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-white"
+                        >
+                          <MessageSquare
+                            className="h-3.5 w-3.5"
+                            strokeWidth={1.5}
+                            aria-hidden="true"
+                          />
+                        </button>
+                      </Tooltip>
+                    ) : (
+                      <span className="font-mono text-xs text-slate-500">—</span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>
           </table>
         </div>
       )}
+
+      <LeadChatModal
+        lead={selectedLead}
+        onClose={() => setSelectedLead(null)}
+      />
     </section>
   );
 }
