@@ -6,10 +6,10 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_db
 from app.models import AgentORM, AgentSkillORM, SkillORM
 from app.schemas import SkillCreateIn, SkillOut, SkillUpdateIn, normalize_slug
+from app.services.auth_service import WorkspaceContext, get_workspace_context
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
@@ -27,13 +27,17 @@ def _serialize_skill(skill: SkillORM, agent_count: int) -> SkillOut:
     )
 
 
-async def _get_skill_agent_count(db: AsyncSession, skill_id: str) -> int:
+async def _get_skill_agent_count(
+    db: AsyncSession,
+    workspace_id: str,
+    skill_id: str,
+) -> int:
     result = await db.execute(
         select(func.count(AgentORM.id))
         .join(AgentSkillORM, AgentSkillORM.agent_id == AgentORM.id)
         .where(
             AgentSkillORM.skill_id == skill_id,
-            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.workspace_id == workspace_id,
             AgentORM.archived_at.is_(None),
         )
     )
@@ -43,6 +47,7 @@ async def _get_skill_agent_count(db: AsyncSession, skill_id: str) -> int:
 @router.get("", response_model=list[SkillOut])
 async def list_skills(
     q: str | None = Query(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[SkillOut]:
     counts_subq = (
@@ -52,7 +57,7 @@ async def list_skills(
         )
         .join(AgentORM, AgentORM.id == AgentSkillORM.agent_id)
         .where(
-            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.workspace_id == ctx.workspace_id,
             AgentORM.archived_at.is_(None),
         )
         .group_by(AgentSkillORM.skill_id)
@@ -65,7 +70,7 @@ async def list_skills(
             func.coalesce(counts_subq.c.agent_count, 0).label("agent_count"),
         )
         .outerjoin(counts_subq, counts_subq.c.skill_id == SkillORM.id)
-        .where(SkillORM.workspace_id == settings.default_workspace_id)
+        .where(SkillORM.workspace_id == ctx.workspace_id)
     )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
@@ -83,6 +88,7 @@ async def list_skills(
 @router.post("", response_model=SkillOut, status_code=status.HTTP_201_CREATED)
 async def create_skill(
     payload: SkillCreateIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> SkillOut:
     clean_name = payload.name.strip()
@@ -97,7 +103,7 @@ async def create_skill(
     now = datetime.now(timezone.utc)
     skill = SkillORM(
         id=skill_id,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         slug=resolved_slug,
         name=clean_name,
         description=payload.description.strip(),
@@ -128,10 +134,11 @@ async def create_skill(
 async def update_skill(
     skill_id: str,
     payload: SkillUpdateIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> SkillOut:
     skill = await db.get(SkillORM, skill_id)
-    if skill is None or skill.workspace_id != settings.default_workspace_id:
+    if skill is None or skill.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Skill '{skill_id}' not found",
@@ -152,17 +159,18 @@ async def update_skill(
             detail="Skill name already exists in workspace",
         ) from exc
     await db.refresh(skill)
-    agent_count = await _get_skill_agent_count(db, skill_id)
+    agent_count = await _get_skill_agent_count(db, ctx.workspace_id, skill_id)
     return _serialize_skill(skill, agent_count)
 
 
 @router.delete("/{skill_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_skill(
     skill_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     skill = await db.get(SkillORM, skill_id)
-    if skill is None or skill.workspace_id != settings.default_workspace_id:
+    if skill is None or skill.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Skill '{skill_id}' not found",

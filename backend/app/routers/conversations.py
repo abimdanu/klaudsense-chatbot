@@ -2,16 +2,17 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_db
 from app.models import ConversationORM, MessageORM, WidgetLeadORM
 from app.schemas import ConversationOut, MessageOut
+from app.services.auth_service import WorkspaceContext, get_workspace_context
 
 router = APIRouter(prefix="/conversations", tags=["conversations"])
 
 
 @router.get("", response_model=list[ConversationOut])
 async def list_conversations(
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[ConversationOut]:
     message_count_subq = (
@@ -38,7 +39,7 @@ async def list_conversations(
             func.coalesce(message_count_subq, 0).label("message_count"),
             lead_name_subq.label("lead_name"),
         )
-        .where(ConversationORM.workspace_id == settings.default_workspace_id)
+        .where(ConversationORM.workspace_id == ctx.workspace_id)
         .order_by(ConversationORM.last_message_at.desc())
     )
     rows = (await db.execute(stmt)).all()
@@ -62,10 +63,11 @@ async def list_conversations(
 @router.get("/{conversation_id}/messages", response_model=list[MessageOut])
 async def list_conversation_messages(
     conversation_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[MessageORM]:
     conversation = await db.get(ConversationORM, conversation_id)
-    if conversation is None or conversation.workspace_id != settings.default_workspace_id:
+    if conversation is None or conversation.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Conversation '{conversation_id}' not found",
@@ -82,10 +84,11 @@ async def list_conversation_messages(
 @router.delete("/{conversation_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_conversation(
     conversation_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> None:
     conversation = await db.get(ConversationORM, conversation_id)
-    if conversation is None or conversation.workspace_id != settings.default_workspace_id:
+    if conversation is None or conversation.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Conversation '{conversation_id}' not found",

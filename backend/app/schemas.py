@@ -397,3 +397,52 @@ class WidgetLeadOut(BaseModel):
     company: str | None = None
     notes: str | None = None
     created_at: datetime
+
+
+WorkspacePlanTier = Literal["internal", "poc", "starter", "pro", "enterprise"]
+WorkspaceRole = Literal["owner", "admin", "editor", "viewer"]
+
+
+class AuthUserOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    email: str
+    full_name: str
+    is_active: bool
+    is_superadmin: bool
+    created_at: datetime
+    last_login_at: datetime | None = None
+
+
+class WorkspaceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: str
+    name: str
+    slug: str
+    plan_tier: WorkspacePlanTier
+    entitlement_overrides: dict[str, bool | int] = Field(default_factory=dict)
+    created_at: datetime
+    updated_at: datetime
+
+
+class AuthLoginIn(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class AuthSessionOut(BaseModel):
+    user: AuthUserOut
+    workspace: WorkspaceOut
+    role: WorkspaceRole
+    entitlements: dict[str, bool | int]
+
+
+class WorkspaceMembershipItemOut(BaseModel):
+    workspace: WorkspaceOut
+    role: WorkspaceRole
+
+
+class WorkspaceSwitchIn(BaseModel):
+    workspace_id: str = Field(min_length=1, max_length=64)

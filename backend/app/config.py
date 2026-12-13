@@ -1,5 +1,6 @@
 import os
 from typing import Any
+from urllib.parse import urlparse
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -17,6 +18,16 @@ def is_configured_secret(value: str | None) -> bool:
     )
 
 
+def normalize_origin(raw: str) -> str | None:
+    cleaned = raw.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -24,11 +35,19 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    environment: str = "development"
+    enable_api_docs: bool | None = None
+
     database_url: str = "postgresql+asyncpg://kaio:kaio@localhost:5432/kaio"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
+    studio_allowed_origins: str = ""
     embedding_dim: int = 1536
     embedding_dimension: int = 1536
     default_workspace_id: str = "ws_default"
+
+    auth_cookie_secure: bool = False
+    auth_session_idle_hours: int = 24
+    auth_session_absolute_days: int = 7
 
     aws_region: str = "ap-southeast-3"
     aws_access_key_id: str | None = None
@@ -43,6 +62,26 @@ class Settings(BaseSettings):
         return [
             origin.strip() for origin in self.cors_origins.split(",") if origin.strip()
         ]
+
+    @property
+    def studio_origin_set(self) -> set[str]:
+        source = self.studio_allowed_origins.strip() or self.cors_origins
+        origins: set[str] = set()
+        for raw in source.split(","):
+            normalized = normalize_origin(raw)
+            if normalized:
+                origins.add(normalized)
+        return origins
+
+    @property
+    def auth_cookie_name(self) -> str:
+        return "__Host-kaio_session" if self.auth_cookie_secure else "kaio_session"
+
+    @property
+    def docs_enabled(self) -> bool:
+        if self.enable_api_docs is not None:
+            return self.enable_api_docs
+        return self.environment.strip().lower() != "production"
 
     @property
     def has_bedrock_credentials(self) -> bool:

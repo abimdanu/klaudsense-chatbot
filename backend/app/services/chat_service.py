@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+import logging
 import time
 from uuid import uuid4
 
@@ -21,6 +22,8 @@ from app.services.llm_router import (
     resolve_temperature,
 )
 from app.services.retriever import retrieve_chunks
+
+logger = logging.getLogger(__name__)
 
 
 def build_agent_system_prompt(
@@ -80,7 +83,7 @@ async def execute_agent_chat(
         .join(AgentSkillORM, AgentSkillORM.skill_id == SkillORM.id)
         .where(
             AgentSkillORM.agent_id == agent.id,
-            SkillORM.workspace_id == settings.default_workspace_id,
+            SkillORM.workspace_id == agent.workspace_id,
         )
         .order_by(AgentSkillORM.position.asc(), SkillORM.name.asc())
     )
@@ -91,7 +94,7 @@ async def execute_agent_chat(
     if not is_sandbox:
         conv_result = await db.execute(
             select(ConversationORM).where(
-                ConversationORM.workspace_id == settings.default_workspace_id,
+                ConversationORM.workspace_id == agent.workspace_id,
                 ConversationORM.agent_id == agent.id,
                 ConversationORM.session_id == session_id,
             )
@@ -118,7 +121,7 @@ async def execute_agent_chat(
         db=db,
         agent_id=agent.id,
         query=user_text,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=agent.workspace_id,
         recent_messages=prior_messages[-8:],
     )
 
@@ -140,6 +143,12 @@ async def execute_agent_chat(
             db=db,
         )
     except LLMProviderError as exc:
+        logger.error(
+            "Chat completion failed for agent=%s model=%s: %s",
+            agent.id,
+            agent.default_model_id,
+            exc,
+        )
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=str(exc),
@@ -155,7 +164,7 @@ async def execute_agent_chat(
         if conversation is None:
             conversation = ConversationORM(
                 id=f"conv_{uuid4().hex[:10]}",
-                workspace_id=settings.default_workspace_id,
+                workspace_id=agent.workspace_id,
                 session_id=session_id,
                 agent_id=agent.id,
                 agent_name=agent.name,

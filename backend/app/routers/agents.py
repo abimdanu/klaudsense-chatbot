@@ -8,7 +8,6 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.database import get_db
 from app.models import (
     AgentKnowledgeFolderORM,
@@ -21,6 +20,7 @@ from app.models import (
     SkillORM,
     WidgetLeadORM,
 )
+from app.services.auth_service import WorkspaceContext, get_workspace_context
 from app.services.folder_service import (
     get_agents_effective_source_ids,
     get_subtree_folder_ids,
@@ -72,11 +72,15 @@ async def _enforce_model_temperature_capability(agent: AgentORM, db: AsyncSessio
         )
 
 
-async def _get_active_agent(agent_id: str, db: AsyncSession) -> AgentORM | None:
+async def _get_active_agent(
+    agent_id: str,
+    workspace_id: str,
+    db: AsyncSession,
+) -> AgentORM | None:
     result = await db.execute(
         select(AgentORM).where(
             AgentORM.id == agent_id,
-            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.workspace_id == workspace_id,
             AgentORM.archived_at.is_(None),
         )
     )
@@ -118,13 +122,17 @@ def _build_agent_out(
     )
 
 
-async def serialize_agents(agents: list[AgentORM], db: AsyncSession) -> list[AgentOut]:
+async def serialize_agents(
+    agents: list[AgentORM],
+    workspace_id: str,
+    db: AsyncSession,
+) -> list[AgentOut]:
     if not agents:
         return []
     agent_ids = [agent.id for agent in agents]
     effective_map = await get_agents_effective_source_ids(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=workspace_id,
         agent_ids=agent_ids,
     )
     lead_rows = (
@@ -145,20 +153,25 @@ async def serialize_agents(agents: list[AgentORM], db: AsyncSession) -> list[Age
     ]
 
 
-async def serialize_agent(agent: AgentORM, db: AsyncSession) -> AgentOut:
-    serialized = await serialize_agents([agent], db)
+async def serialize_agent(
+    agent: AgentORM,
+    workspace_id: str,
+    db: AsyncSession,
+) -> AgentOut:
+    serialized = await serialize_agents([agent], workspace_id, db)
     return serialized[0]
 
 
 @router.get("", response_model=list[AgentOut])
 async def list_agents(
     q: str | None = Query(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[AgentOut]:
     stmt = (
         select(AgentORM)
         .where(
-            AgentORM.workspace_id == settings.default_workspace_id,
+            AgentORM.workspace_id == ctx.workspace_id,
             AgentORM.archived_at.is_(None),
         )
         .order_by(AgentORM.updated_at.desc())
@@ -172,7 +185,7 @@ async def list_agents(
             )
         )
     result = await db.execute(stmt)
-    return await serialize_agents(list(result.scalars().all()), db)
+    return await serialize_agents(list(result.scalars().all()), ctx.workspace_id, db)
 
 
 async def _canonicalize_model_ref(raw_ref: str, db: AsyncSession) -> str:
@@ -219,13 +232,13 @@ async def _resolve_default_model_id(
     return first_active or preferred_id
 
 
-async def _next_untitled_agent_name(db: AsyncSession) -> str:
+async def _next_untitled_agent_name(workspace_id: str, db: AsyncSession) -> str:
     existing_names = {
         row.lower()
         for row in (
             await db.execute(
                 select(AgentORM.name).where(
-                    AgentORM.workspace_id == settings.default_workspace_id,
+                    AgentORM.workspace_id == workspace_id,
                     AgentORM.archived_at.is_(None),
                 )
             )
@@ -244,6 +257,7 @@ async def _next_untitled_agent_name(db: AsyncSession) -> str:
 @router.post("", response_model=AgentOut, status_code=status.HTTP_201_CREATED)
 async def create_agent(
     payload: AgentCreate = Body(default_factory=AgentCreate),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
     default_model_id = await _resolve_default_model_id(payload, db)
@@ -259,8 +273,46 @@ async def create_agent(
             detail="Fallback model must differ from default model",
         )
 
+    if payload.enabled_knowledge_ids:
+        owned_sources = set(
+            (
+                await db.execute(
+                    select(KnowledgeSourceORM.id).where(
+                        KnowledgeSourceORM.workspace_id == ctx.workspace_id,
+                        KnowledgeSourceORM.id.in_(payload.enabled_knowledge_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(owned_sources) != len(set(payload.enabled_knowledge_ids)):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One or more knowledge sources were not found in this workspace",
+            )
+
+    if payload.enabled_skill_ids:
+        owned_skills = set(
+            (
+                await db.execute(
+                    select(SkillORM.id).where(
+                        SkillORM.workspace_id == ctx.workspace_id,
+                        SkillORM.id.in_(payload.enabled_skill_ids),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(owned_skills) != len(set(payload.enabled_skill_ids)):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="One or more skills were not found in this workspace",
+            )
+
     requested_name = (payload.name or "").strip()
-    resolved_name = requested_name or await _next_untitled_agent_name(db)
+    resolved_name = requested_name or await _next_untitled_agent_name(ctx.workspace_id, db)
 
     now = datetime.now(timezone.utc)
     normalized_temp = _normalize_temperature(
@@ -268,7 +320,7 @@ async def create_agent(
     )
     agent = AgentORM(
         id=f"ag_{uuid4().hex[:10]}",
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         name=resolved_name,
         description=(payload.description or "").strip()
         or "Draft agent configuration. Set purpose, model routing, and knowledge grounding.",
@@ -303,21 +355,22 @@ async def create_agent(
         ) from exc
 
     await db.refresh(agent)
-    return await serialize_agent(agent, db)
+    return await serialize_agent(agent, ctx.workspace_id, db)
 
 
 @router.get("/{agent_id}", response_model=AgentOut)
 async def get_agent(
     agent_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
-    return await serialize_agent(agent, db)
+    return await serialize_agent(agent, ctx.workspace_id, db)
 
 
 @router.patch("/{agent_id}", response_model=AgentOut)
@@ -325,9 +378,10 @@ async def get_agent(
 async def update_agent(
     agent_id: str,
     payload: AgentUpdate,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -353,7 +407,7 @@ async def update_agent(
         existing_id = (
             await db.execute(
                 select(AgentORM.id).where(
-                    AgentORM.workspace_id == settings.default_workspace_id,
+                    AgentORM.workspace_id == ctx.workspace_id,
                     AgentORM.archived_at.is_(None),
                     AgentORM.id != agent_id,
                     func.lower(AgentORM.name) == candidate_name.lower(),
@@ -399,12 +453,16 @@ async def update_agent(
         ) from exc
 
     await db.refresh(agent)
-    return await serialize_agent(agent, db)
+    return await serialize_agent(agent, ctx.workspace_id, db)
 
 
 @router.delete("/{agent_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_agent(agent_id: str, db: AsyncSession = Depends(get_db)) -> Response:
-    agent = await _get_active_agent(agent_id, db)
+async def delete_agent(
+    agent_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -415,7 +473,7 @@ async def delete_agent(agent_id: str, db: AsyncSession = Depends(get_db)) -> Res
         await db.commit()
     except IntegrityError:
         await db.rollback()
-        archived = await _get_active_agent(agent_id, db)
+        archived = await _get_active_agent(agent_id, ctx.workspace_id, db)
         if archived is not None:
             archived.archived_at = datetime.now(timezone.utc)
             await db.commit()
@@ -427,16 +485,17 @@ async def toggle_agent_knowledge(
     agent_id: str,
     source_id: str,
     payload: AgentLinkToggleIn | None = Body(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentKnowledgeToggleOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     source = await db.get(KnowledgeSourceORM, source_id)
-    if source is None or source.workspace_id != settings.default_workspace_id:
+    if source is None or source.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
@@ -468,16 +527,17 @@ async def toggle_agent_knowledge(
 async def clear_agent_knowledge_override(
     agent_id: str,
     source_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     source = await db.get(KnowledgeSourceORM, source_id)
-    if source is None or source.workspace_id != settings.default_workspace_id:
+    if source is None or source.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
@@ -496,16 +556,17 @@ async def toggle_agent_folder(
     agent_id: str,
     folder_id: str,
     payload: AgentLinkToggleIn | None = Body(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentKnowledgeFolderToggleOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     folder = await db.get(KnowledgeFolderORM, folder_id)
-    if folder is None or folder.workspace_id != settings.default_workspace_id:
+    if folder is None or folder.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Folder '{folder_id}' not found",
@@ -527,7 +588,7 @@ async def toggle_agent_folder(
 
     subtree_ids = await get_subtree_folder_ids(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         root_folder_id=folder_id,
     )
     descendant_folder_ids = [fid for fid in subtree_ids if fid != folder_id]
@@ -540,7 +601,7 @@ async def toggle_agent_folder(
         )
 
     subtree_source_ids = select(KnowledgeSourceORM.id).where(
-        KnowledgeSourceORM.workspace_id == settings.default_workspace_id,
+        KnowledgeSourceORM.workspace_id == ctx.workspace_id,
         KnowledgeSourceORM.folder_id.in_(subtree_ids),
     )
     await db.execute(
@@ -569,16 +630,17 @@ async def toggle_agent_skill(
     agent_id: str,
     skill_id: str,
     payload: AgentLinkToggleIn | None = Body(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentSkillToggleOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Agent '{agent_id}' not found",
         )
     skill = await db.get(SkillORM, skill_id)
-    if skill is None or skill.workspace_id != settings.default_workspace_id:
+    if skill is None or skill.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Skill '{skill_id}' not found",
@@ -606,9 +668,10 @@ async def toggle_agent_skill(
 async def update_agent_widget(
     agent_id: str,
     payload: AgentWidgetUpdateIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> AgentOut:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -639,15 +702,16 @@ async def update_agent_widget(
     agent.updated_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(agent)
-    return await serialize_agent(agent, db)
+    return await serialize_agent(agent, ctx.workspace_id, db)
 
 
 @router.get("/{agent_id}/leads", response_model=list[WidgetLeadOut])
 async def list_agent_leads(
     agent_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[WidgetLeadORM]:
-    agent = await _get_active_agent(agent_id, db)
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
     if agent is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

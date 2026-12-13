@@ -8,7 +8,6 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.datastructures import UploadFile
 
-from app.config import settings
 from app.database import get_db
 from app.models import KnowledgeChunkORM, KnowledgeFolderORM, KnowledgeSourceORM
 from app.schemas import (
@@ -23,6 +22,7 @@ from app.schemas import (
     KnowledgeUpdateIn,
     KnowledgeUrlCreateIn,
 )
+from app.services.auth_service import WorkspaceContext, get_workspace_context
 from app.services.chunker import chunk_text, extract_text
 from app.services.embeddings import active_embedding_model_name, embed_texts
 from app.services.folder_service import (
@@ -44,9 +44,10 @@ router = APIRouter(prefix="/knowledge", tags=["knowledge"])
 
 @router.get("/folders", response_model=list[KnowledgeFolderOut])
 async def get_knowledge_folders(
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[KnowledgeFolderORM]:
-    return await list_folders(db=db, workspace_id=settings.default_workspace_id)
+    return await list_folders(db=db, workspace_id=ctx.workspace_id)
 
 
 @router.post(
@@ -56,11 +57,12 @@ async def get_knowledge_folders(
 )
 async def create_knowledge_folder(
     payload: KnowledgeFolderCreate,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeFolderORM:
     return await create_folder(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         name=payload.name,
         parent_id=payload.parent_id,
     )
@@ -70,12 +72,13 @@ async def create_knowledge_folder(
 async def update_knowledge_folder(
     folder_id: str,
     payload: KnowledgeFolderUpdate,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeFolderORM:
     updates = payload.model_dump(exclude_unset=True)
     if not updates:
         folder = await db.get(KnowledgeFolderORM, folder_id)
-        if folder is None or folder.workspace_id != settings.default_workspace_id:
+        if folder is None or folder.workspace_id != ctx.workspace_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Folder '{folder_id}' not found",
@@ -85,7 +88,7 @@ async def update_knowledge_folder(
     if "parent_id" in updates:
         return await move_folder(
             db=db,
-            workspace_id=settings.default_workspace_id,
+            workspace_id=ctx.workspace_id,
             folder_id=folder_id,
             new_parent_id=updates["parent_id"],
             new_name=updates.get("name"),
@@ -93,7 +96,7 @@ async def update_knowledge_folder(
 
     return await rename_folder(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         folder_id=folder_id,
         new_name=updates["name"],
     )
@@ -102,11 +105,12 @@ async def update_knowledge_folder(
 @router.delete("/folders/{folder_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_knowledge_folder(
     folder_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     await delete_folder(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         folder_id=folder_id,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
@@ -115,10 +119,11 @@ async def delete_knowledge_folder(
 @router.get("", response_model=list[KnowledgeSourceOut])
 async def list_knowledge(
     q: str | None = Query(default=None),
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[KnowledgeSourceORM]:
     stmt = select(KnowledgeSourceORM).where(
-        KnowledgeSourceORM.workspace_id == settings.default_workspace_id
+        KnowledgeSourceORM.workspace_id == ctx.workspace_id
     )
     if q and q.strip():
         pattern = f"%{q.strip()}%"
@@ -136,6 +141,7 @@ async def list_knowledge(
 @router.post("", response_model=KnowledgeSourceOut, status_code=status.HTTP_201_CREATED)
 async def create_knowledge(
     request: Request,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeSourceORM:
     content_type = request.headers.get("content-type", "").lower()
@@ -199,7 +205,7 @@ async def create_knowledge(
 
     if folder_id is not None:
         folder = await db.get(KnowledgeFolderORM, folder_id)
-        if folder is None or folder.workspace_id != settings.default_workspace_id:
+        if folder is None or folder.workspace_id != ctx.workspace_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Folder '{folder_id}' not found",
@@ -208,7 +214,7 @@ async def create_knowledge(
     now = datetime.now(timezone.utc)
     record = KnowledgeSourceORM(
         id=f"ks_{uuid4().hex[:10]}",
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         folder_id=folder_id,
         title=title,
         source_type=source_type,
@@ -346,6 +352,7 @@ def _build_chunk_rows(
 async def _ingest_extracted_page(
     *,
     db: AsyncSession,
+    workspace_id: str,
     folder_id: str | None,
     url: str,
     title: str,
@@ -361,7 +368,7 @@ async def _ingest_extracted_page(
     now = datetime.now(timezone.utc)
     record = KnowledgeSourceORM(
         id=f"ks_{uuid4().hex[:10]}",
-        workspace_id=settings.default_workspace_id,
+        workspace_id=workspace_id,
         folder_id=folder_id,
         title=title,
         source_type="url",
@@ -395,12 +402,13 @@ async def _ingest_extracted_page(
 @router.post("/url", response_model=list[KnowledgeSourceOut], status_code=status.HTTP_201_CREATED)
 async def create_knowledge_from_url(
     payload: KnowledgeUrlCreateIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> list[KnowledgeSourceORM]:
     folder_id = payload.folder_id.strip() if payload.folder_id and payload.folder_id.strip() else None
     if folder_id is not None:
         folder = await db.get(KnowledgeFolderORM, folder_id)
-        if folder is None or folder.workspace_id != settings.default_workspace_id:
+        if folder is None or folder.workspace_id != ctx.workspace_id:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Folder '{folder_id}' not found",
@@ -421,6 +429,7 @@ async def create_knowledge_from_url(
         for page in pages:
             record = await _ingest_extracted_page(
                 db=db,
+                workspace_id=ctx.workspace_id,
                 folder_id=folder_id,
                 url=page.url,
                 title=page.title,
@@ -445,10 +454,11 @@ async def create_knowledge_from_url(
 @router.post("/{source_id}/sync", response_model=KnowledgeSourceOut)
 async def sync_knowledge_url(
     source_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeSourceORM:
     record = await db.get(KnowledgeSourceORM, source_id)
-    if record is None or record.workspace_id != settings.default_workspace_id:
+    if record is None or record.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
@@ -509,10 +519,11 @@ async def sync_knowledge_url(
 @router.get("/{source_id}", response_model=KnowledgeSourceDetailOut)
 async def get_knowledge_detail(
     source_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeSourceDetailOut:
     record = await db.get(KnowledgeSourceORM, source_id)
-    if record is None or record.workspace_id != settings.default_workspace_id:
+    if record is None or record.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
@@ -534,10 +545,11 @@ async def get_knowledge_detail(
 async def update_knowledge(
     source_id: str,
     payload: KnowledgeUpdateIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeSourceDetailOut:
     record = await db.get(KnowledgeSourceORM, source_id)
-    if record is None or record.workspace_id != settings.default_workspace_id:
+    if record is None or record.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
@@ -641,11 +653,12 @@ async def update_knowledge(
 async def move_knowledge(
     source_id: str,
     payload: KnowledgeSourceMoveIn,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> KnowledgeSourceORM:
     return await move_knowledge_source(
         db=db,
-        workspace_id=settings.default_workspace_id,
+        workspace_id=ctx.workspace_id,
         source_id=source_id,
         folder_id=payload.folder_id,
     )
@@ -654,10 +667,11 @@ async def move_knowledge(
 @router.delete("/{source_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_knowledge(
     source_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
     record = await db.get(KnowledgeSourceORM, source_id)
-    if record is None or record.workspace_id != settings.default_workspace_id:
+    if record is None or record.workspace_id != ctx.workspace_id:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Knowledge source '{source_id}' not found",
