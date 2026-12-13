@@ -1,6 +1,7 @@
 import { type CSSProperties, useEffect, useRef, useState } from "react";
-import { ChevronDown, Menu, PanelLeftOpen } from "lucide-react";
+import { ChevronDown, Loader2, LogOut, Menu, PanelLeftOpen } from "lucide-react";
 import { Tooltip } from "../Tooltip";
+import { useAuth } from "../auth/AuthProvider";
 
 interface TopBarProps {
   sectionLabel: string;
@@ -22,9 +23,25 @@ export function TopBar({
   onExpandDesktopSidebar,
   onOpenMobileSidebar,
 }: TopBarProps) {
+  const { user, workspace, role, logout } = useAuth();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
   const headerRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const displayName = user?.full_name?.trim() || user?.email || "Studio User";
+  const workspaceLabel = workspace?.name || "Workspace";
+
+  async function handleLogout() {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    setMenuOpen(false);
+    try {
+      await logout();
+    } finally {
+      setLoggingOut(false);
+    }
+  }
 
   useEffect(() => {
     let rafId = 0;
@@ -176,42 +193,88 @@ export function TopBar({
         </nav>
       </div>
 
-      <div ref={menuRef} className="relative z-10">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((prev) => !prev)}
-          aria-haspopup="menu"
-          aria-expanded={menuOpen}
-          className="flex h-8 items-center gap-2 rounded-md border border-[#23293D] bg-[#11141E] px-2.5 text-slate-200 transition-colors duration-100 hover:border-[#2E3650] hover:bg-[#171B28]"
-        >
-          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
-          <span className="text-xs font-medium text-slate-200 whitespace-nowrap">
-            Klaudsense Admin
-          </span>
-          <ChevronDown
-            className="h-3.5 w-3.5 text-slate-400"
-            strokeWidth={1.5}
-            aria-hidden="true"
-          />
-        </button>
-
-        {menuOpen && (
-          <div
-            role="menu"
-            aria-label="Workspace menu"
-            className="absolute right-0 mt-1.5 z-50 w-56 rounded-md border border-outline bg-card py-1"
+      <div className="relative z-10 flex items-center gap-2">
+        <div ref={menuRef} className="relative">
+          <button
+            type="button"
+            onClick={() => setMenuOpen((prev) => !prev)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            className="flex h-8 max-w-[280px] items-center gap-2 rounded-md border border-[#23293D] bg-[#11141E] px-2.5 text-slate-200 transition-colors duration-100 hover:border-[#2E3650] hover:bg-[#171B28]"
           >
-            <div className="border-b border-outline px-3 py-2">
-              <p className="text-xs font-semibold text-ink">Klaudsense Admin</p>
-              <p className="mt-0.5 font-mono text-[10px] uppercase tracking-wider text-ink-muted">
-                PT. KLAUDSENSE ERA SOLUSI
-              </p>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span className="truncate text-xs font-medium text-slate-200">
+              {displayName}
+            </span>
+            <span
+              className="hidden sm:inline font-mono text-[10px] text-ink-muted"
+              aria-hidden="true"
+            >
+              ·
+            </span>
+            <span className="hidden sm:inline truncate max-w-[120px] font-mono text-[11px] text-ink-muted">
+              {workspaceLabel}
+            </span>
+            <ChevronDown
+              className="h-3.5 w-3.5 shrink-0 text-slate-400"
+              strokeWidth={1.5}
+              aria-hidden="true"
+            />
+          </button>
+
+          {menuOpen && (
+            <div
+              role="menu"
+              aria-label="Account and workspace menu"
+              className="absolute right-0 mt-1.5 z-50 w-64 rounded-md border border-outline bg-card py-1 shadow-xl"
+            >
+              <div className="border-b border-outline px-3 py-2.5">
+                <p className="truncate text-xs font-semibold text-ink">{displayName}</p>
+                {user?.email && (
+                  <p className="mt-0.5 truncate text-[11px] text-ink-muted">
+                    {user.email}
+                  </p>
+                )}
+                <p className="mt-1.5 truncate font-mono text-[10px] uppercase tracking-wider text-ink-muted">
+                  {workspaceLabel}
+                  {role ? ` · ${role}` : ""}
+                </p>
+              </div>
+              <div className="p-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={loggingOut}
+                  onClick={() => void handleLogout()}
+                  className="flex w-full items-center gap-2 rounded px-2.5 py-1.5 text-left text-xs font-medium text-slate-200 transition-colors duration-100 hover:bg-elevated hover:text-white disabled:opacity-60"
+                >
+                  {loggingOut ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-ink-muted" aria-hidden="true" />
+                  ) : (
+                    <LogOut className="h-3.5 w-3.5 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+                  )}
+                  <span>{loggingOut ? "Logging out..." : "Log out"}</span>
+                </button>
+              </div>
             </div>
-            <div className="px-3 py-2 font-mono text-[11px] text-ink-muted">
-              Account controls arrive in Phase 2
-            </div>
-          </div>
-        )}
+          )}
+        </div>
+
+        <Tooltip content="Log out" side="bottom">
+          <button
+            type="button"
+            disabled={loggingOut}
+            onClick={() => void handleLogout()}
+            aria-label="Log out"
+            className="flex h-8 w-8 items-center justify-center rounded-md border border-[#23293D] bg-[#11141E] text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:bg-[#171B28] hover:text-ink disabled:opacity-60"
+          >
+            {loggingOut ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+            ) : (
+              <LogOut className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+            )}
+          </button>
+        </Tooltip>
       </div>
     </header>
   );

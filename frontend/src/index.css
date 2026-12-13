@@ -106,3 +106,62 @@
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 0 14px rgba(111, 52, 253, 0.35);
   }
 }
+
+@keyframes console-backlight-a {
+  0% {
+    transform: translate3d(-3%, -2%, 0);
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0);
+  }
+  100% {
+    transform: translate3d(-2%, 4%, 0);
+  }
+}
+
+@keyframes console-backlight-b {
+  0% {
+    transform: translate3d(3%, 2%, 0);
+  }
+  50% {
+    transform: translate3d(-4%, -3%, 0);
+  }
+  100% {
+    transform: translate3d(2%, -4%, 0);
+  }
+}
+
+.console-backlight-a {
+  animation: console-backlight-a 24s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.console-backlight-b {
+  animation: console-backlight-b 30s ease-in-out infinite alternate;
+  will-change: transform;
+}
+
+.login-card-border-glow {
+  background: radial-gradient(
+    220px circle at var(--card-mouse-x, -999px) var(--card-mouse-y, -999px),
+    rgba(129, 140, 248, 0.48) 0%,
+    rgba(129, 140, 248, 0.16) 42%,
+    transparent 72%
+  );
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  opacity: var(--card-mouse-active, 0);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .console-backlight-a,
+  .console-backlight-b {
+    animation: none !important;
+  }
+
+  .login-card-border-glow {
+    opacity: 0 !important;
+  }
+}

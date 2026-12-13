@@ -2,12 +2,16 @@ import { useCallback, useEffect, useState } from "react";
 import { Check, Copy, Globe, MessageCircle, Share2 } from "lucide-react";
 import { RichSelect } from "../components/RichSelect";
 import { Tooltip } from "../components/Tooltip";
+import { useAuth } from "../components/auth/AuthProvider";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Agent } from "../types/kaio";
 
 export function ChannelsPage() {
+  const { hasEntitlement } = useAuth();
   const toast = useToast();
+  const showWebChannel = hasEntitlement("channels_web");
+  const showWhatsappChannel = hasEntitlement("channels_whatsapp");
   const [agents, setAgents] = useState<Agent[]>([]);
   const [assignedAgentId, setAssignedAgentId] = useState("");
   const [loading, setLoading] = useState(true);
@@ -96,10 +100,11 @@ export function ChannelsPage() {
           </div>
         )}
 
-        {loading ? (
-          <div className="h-72 animate-pulse rounded-lg border border-outline bg-card" />
-        ) : (
-          <section className="rounded-lg border border-outline bg-card">
+        {showWebChannel &&
+          (loading ? (
+            <div className="h-72 animate-pulse rounded-lg border border-outline bg-card" />
+          ) : (
+            <section className="rounded-lg border border-outline bg-card">
             <div className="flex flex-col gap-3 border-b border-outline px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
               <div className="flex items-center gap-3">
                 <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-active-nav-border bg-active-nav text-primary">
@@ -197,32 +202,34 @@ export function ChannelsPage() {
               </div>
             </div>
           </section>
-        )}
+          ))}
 
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          <section className="flex items-start justify-between gap-4 rounded-lg border border-outline bg-card/70 p-5">
-            <div className="flex items-start gap-3">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
-                <MessageCircle
-                  className="h-4 w-4"
-                  strokeWidth={1.5}
-                  aria-hidden="true"
-                />
-              </span>
-              <div>
-                <h2 className="text-sm font-semibold text-ink">
-                  WhatsApp Business
-                </h2>
-                <p className="mt-0.5 text-xs leading-4.5 text-ink-muted">
-                  Official WhatsApp Cloud API webhook routing and template replies.
-                </p>
+          {showWhatsappChannel && (
+            <section className="flex items-start justify-between gap-4 rounded-lg border border-outline bg-card/70 p-5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted">
+                  <MessageCircle
+                    className="h-4 w-4"
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                </span>
+                <div>
+                  <h2 className="text-sm font-semibold text-ink">
+                    WhatsApp Business
+                  </h2>
+                  <p className="mt-0.5 text-xs leading-4.5 text-ink-muted">
+                    Official WhatsApp Cloud API webhook routing and template replies.
+                  </p>
+                </div>
               </div>
-            </div>
 
-            <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
-              PHASE 2
-            </span>
-          </section>
+              <span className="shrink-0 font-mono text-[11px] font-medium uppercase tracking-wider text-slate-400">
+                PHASE 2
+              </span>
+            </section>
+          )}
 
           <section className="flex items-start justify-between gap-4 rounded-lg border border-outline bg-card/70 p-5">
             <div className="flex items-start gap-3">

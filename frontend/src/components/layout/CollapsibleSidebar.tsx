@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { Tooltip } from "../Tooltip";
+import { useAuth } from "../auth/AuthProvider";
+import { getDefaultHomePath } from "../auth/RouteGuards";
 import { useUnsavedNavigationGuard } from "./UnsavedChangesContext";
 import {
   BookOpen,
@@ -19,6 +21,7 @@ import {
 export interface NavItem {
   label: string;
   to: string;
+  entitlements: string[];
   icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
 }
 
@@ -33,22 +36,54 @@ export const NAV_SECTIONS: NavSection[] = [
     id: "inbox",
     label: "INBOX",
     items: [
-      { label: "Conversations", to: "/conversations", icon: MessageSquare },
+      {
+        label: "Conversations",
+        to: "/conversations",
+        entitlements: ["conversations"],
+        icon: MessageSquare,
+      },
     ],
   },
   {
     id: "platform",
     label: "PLATFORM",
-    items: [{ label: "Channels", to: "/channels", icon: Radio }],
+    items: [
+      {
+        label: "Channels",
+        to: "/channels",
+        entitlements: ["channels_web", "channels_whatsapp"],
+        icon: Radio,
+      },
+    ],
   },
   {
     id: "ai-engine",
     label: "AI ENGINE",
     items: [
-      { label: "AI Agents", to: "/agents", icon: Cpu },
-      { label: "Knowledge", to: "/knowledge", icon: BookOpen },
-      { label: "Skills", to: "/skills", icon: SlidersHorizontal },
-      { label: "Models", to: "/models", icon: Layers },
+      {
+        label: "AI Agents",
+        to: "/agents",
+        entitlements: ["agents"],
+        icon: Cpu,
+      },
+      {
+        label: "Knowledge",
+        to: "/knowledge",
+        entitlements: ["knowledge"],
+        icon: BookOpen,
+      },
+      {
+        label: "Skills",
+        to: "/skills",
+        entitlements: ["skills"],
+        icon: SlidersHorizontal,
+      },
+      {
+        label: "Models",
+        to: "/models",
+        entitlements: ["models"],
+        icon: Layers,
+      },
     ],
   },
 ];
@@ -68,6 +103,7 @@ export function CollapsibleSidebar({
 }: CollapsibleSidebarProps) {
   const location = useLocation();
   const navigate = useNavigate();
+  const { workspace, entitlements, hasEntitlement } = useAuth();
   const { guardNavigation } = useUnsavedNavigationGuard();
   const [isHovering, setIsHovering] = useState(false);
   const [openSections, setOpenSections] = useState<Record<string, boolean>>({
@@ -76,6 +112,12 @@ export function CollapsibleSidebar({
     "ai-engine": true,
   });
 
+  const visibleSections = NAV_SECTIONS.map((section) => ({
+    ...section,
+    items: section.items.filter((item) => hasEntitlement(item.entitlements)),
+  })).filter((section) => section.items.length > 0);
+
+  const homePath = getDefaultHomePath(entitlements);
   const isExpanded = !collapsed || isHovering;
 
   function toggleSection(sectionId: string) {
@@ -115,8 +157,8 @@ export function CollapsibleSidebar({
       <div className="flex h-full flex-col bg-sidebar text-ink select-none">
         <div className="flex h-12 shrink-0 items-center border-b border-outline">
           <Link
-            to="/agents"
-            onClick={(event) => handleSidebarLinkClick(event, "/agents", isMobileDrawer)}
+            to={homePath}
+            onClick={(event) => handleSidebarLinkClick(event, homePath, isMobileDrawer)}
             className="flex h-12 min-w-0 flex-1 items-center gap-3 pl-5.5 focus-visible:outline-2 focus-visible:outline-primary"
           >
             <span className="flex h-5 w-5 shrink-0 items-center justify-center">
@@ -175,7 +217,7 @@ export function CollapsibleSidebar({
           className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden py-3"
         >
           <div className="space-y-4">
-            {NAV_SECTIONS.map((section) => {
+            {visibleSections.map((section) => {
               const isOpen = openSections[section.id] ?? true;
 
               return (
@@ -281,7 +323,9 @@ export function CollapsibleSidebar({
         <div className="flex h-10 shrink-0 items-center border-t border-outline">
           {!isCompact ? (
             <div className="flex w-full items-center justify-between pl-5.5 pr-4 font-mono text-[11px] text-ink-muted">
-              <span>MVP_V0.1</span>
+              <span className="uppercase">
+                {workspace?.plan_tier ?? "STUDIO"}
+              </span>
               <span className="flex items-center gap-1.5">
                 <span className="h-1.5 w-1.5 rounded-full bg-success" />
                 {import.meta.env.VITE_USE_MOCKS === "true" ? "MOCK" : "LIVE"}

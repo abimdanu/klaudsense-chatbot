@@ -1,6 +1,33 @@
 export type TemperaturePreset = "default" | "precise" | "balance" | "creative" | "custom";
 export type PersonalityPreset = "sales" | "professional" | "marketing" | "custom";
 export type ModelProvider = "bedrock" | "google" | "openai";
+export type WorkspacePlanTier = "internal" | "poc" | "starter" | "pro" | "enterprise";
+export type WorkspaceRole = "owner" | "admin" | "editor" | "viewer";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  is_active: boolean;
+  is_superadmin: boolean;
+  last_login_at: string | null;
+}
+
+export interface Workspace {
+  id: string;
+  name: string;
+  slug: string;
+  plan_tier: WorkspacePlanTier;
+}
+
+export type EntitlementsMap = Record<string, boolean | number>;
+
+export interface AuthSession {
+  user: AuthUser;
+  workspace: Workspace;
+  role: WorkspaceRole;
+  entitlements: EntitlementsMap;
+}
 
 export interface ModelConfig {
   id: string;

@@ -13,6 +13,7 @@ import type {
   AgentFolderToggleResult,
   AgentToggleResult,
   AgentWidgetPayload,
+  AuthSession,
   ChatRequest,
   ChatResponse,
   Conversation,
@@ -93,20 +94,56 @@ async function extractErrorMessage(response: Response): Promise<string> {
   return fallback;
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
+const UNSAFE_HTTP_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export class ApiError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+  }
+}
+
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null): void {
+  unauthorizedHandler = handler;
+}
+
+interface RequestOptions {
+  skipUnauthorizedHandler?: boolean;
+}
+
+async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  options?: RequestOptions
+): Promise<T> {
+  const method = (init?.method ?? "GET").toUpperCase();
   const isFormData = init?.body instanceof FormData;
   const headers = new Headers(init?.headers);
   if (!isFormData && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
+  if (UNSAFE_HTTP_METHODS.has(method) && !headers.has("X-Requested-With")) {
+    headers.set("X-Requested-With", "XMLHttpRequest");
+  }
 
   const response = await fetch(`${API_BASE_URL}${path}`, {
     ...init,
+    method,
     headers,
+    credentials: "include",
   });
 
   if (!response.ok) {
-    throw new Error(await extractErrorMessage(response));
+    const message = await extractErrorMessage(response);
+    if (response.status === 401 && !options?.skipUnauthorizedHandler) {
+      unauthorizedHandler?.();
+    }
+    throw new ApiError(message, response.status);
   }
 
   if (response.status === 204 || response.headers.get("content-length") === "0") {
@@ -174,6 +211,38 @@ const mockKnowledgeContent = new Map<string, string>();
 const mockKnowledgeUpdatedAt = new Map<string, string>();
 const mockWidgetLeads: WidgetLead[] = [];
 
+const DEFAULT_MOCK_SESSION: AuthSession = {
+  user: {
+    id: "usr_mock_admin",
+    email: "admin@klaudsense.co.id",
+    full_name: "Klaudsense Admin",
+    is_active: true,
+    is_superadmin: true,
+    last_login_at: new Date().toISOString(),
+  },
+  workspace: {
+    id: "ws_default",
+    name: "Klaudsense Default Workspace",
+    slug: "default",
+    plan_tier: "internal",
+  },
+  role: "owner",
+  entitlements: {
+    knowledge: true,
+    skills: true,
+    models: true,
+    agents: true,
+    conversations: true,
+    channels_web: true,
+    channels_whatsapp: true,
+    max_agents: 100,
+    max_knowledge_sources: 5000,
+    max_skills: 200,
+    max_monthly_messages: 500000,
+  },
+};
+let mockSession: AuthSession | null = structuredClone(DEFAULT_MOCK_SESSION);
+
 export function getWidgetScriptOrigin(): string {
   try {
     if (API_BASE_URL.startsWith("http://") || API_BASE_URL.startsWith("https://")) {
@@ -211,6 +280,65 @@ function syncMockAgentKnowledge(agent: Agent): Agent {
 }
 
 export const api = {
+  async getCurrentSession(): Promise<AuthSession | null> {
+    if (!USE_MOCKS) {
+      try {
+        return await requestJson<AuthSession>(
+          "/api/auth/me",
+          { method: "GET" },
+          { skipUnauthorizedHandler: true }
+        );
+      } catch (err) {
+        if (err instanceof ApiError && err.status === 401) {
+          return null;
+        }
+        throw err;
+      }
+    }
+    await wait(40);
+    return mockSession ? structuredClone(mockSession) : null;
+  },
+
+  async login(email: string, password: string): Promise<AuthSession> {
+    if (!USE_MOCKS) {
+      return requestJson<AuthSession>(
+        "/api/auth/login",
+        {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        },
+        { skipUnauthorizedHandler: true }
+      );
+    }
+    await wait(80);
+    const trimmed = email.trim().toLowerCase();
+    if (!trimmed || !password) {
+      throw new ApiError("Invalid email or password", 401);
+    }
+    mockSession = {
+      ...structuredClone(DEFAULT_MOCK_SESSION),
+      user: {
+        ...DEFAULT_MOCK_SESSION.user,
+        email: trimmed,
+        last_login_at: new Date().toISOString(),
+      },
+    };
+    return structuredClone(mockSession);
+  },
+
+  async logout(): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<{ status: string }>(
+        "/api/auth/logout",
+        { method: "POST" },
+        { skipUnauthorizedHandler: true }
+      );
+      return;
+    }
+    await wait(40);
+    mockSession = null;
+  },
+
   async listAgents(q?: string): Promise<Agent[]> {
     const trimmed = q?.trim() ?? "";
     if (!USE_MOCKS) {
