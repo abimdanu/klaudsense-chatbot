@@ -846,3 +846,134 @@ async def test_bedrock_omits_temperature_when_none_or_unsupported_and_retries_on
             temperature=0.5,
         )
     assert other_client.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_bedrock_empty_completion_retries_once_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+
+    sleep_delays: list[float] = []
+    monkeypatch.setattr(llm_router.time, "sleep", lambda s: sleep_delays.append(s))
+
+    class FlakyEmptyClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **_kwargs):
+            self.calls += 1
+            if self.calls == 1:
+                return {
+                    "stopReason": "max_tokens",
+                    "usage": {"inputTokens": 24, "outputTokens": 10},
+                    "output": {
+                        "message": {
+                            "role": "assistant",
+                            "content": [
+                                {"reasoningContent": {"reasoningText": {"text": "internal"}}}
+                            ],
+                        }
+                    },
+                }
+            return {
+                "stopReason": "end_turn",
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"text": "Recovered answer"}],
+                    }
+                },
+            }
+
+    flaky_client = FlakyEmptyClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: flaky_client if service_name == "bedrock-runtime" else None,
+    )
+
+    with caplog.at_level("WARNING", logger=llm_router.__name__):
+        reply = await llm_router._call_bedrock(
+            model_id="bedrock/global.amazon.ergo-1.0",
+            system_prompt="",
+            messages=[{"role": "user", "content": "Halo"}],
+            temperature=None,
+        )
+
+    assert reply == "Recovered answer"
+    assert flaky_client.calls == 2
+    assert sleep_delays == [0.5]
+    assert any(
+        "attempt 1/2" in rec.message
+        and "stopReason=max_tokens" in rec.message
+        and "reasoningContent" in rec.message
+        for rec in caplog.records
+    )
+
+
+@pytest.mark.asyncio
+async def test_bedrock_persistent_empty_completion_logs_and_triggers_fallback(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-live-test-key")
+    monkeypatch.setattr(llm_router.time, "sleep", lambda _s: None)
+
+    class AlwaysEmptyClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **_kwargs):
+            self.calls += 1
+            return {
+                "stopReason": "content_filtered",
+                "usage": {"inputTokens": 15, "outputTokens": 0},
+                "output": {"message": {"role": "assistant", "content": []}},
+            }
+
+    empty_client = AlwaysEmptyClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: empty_client if service_name == "bedrock-runtime" else None,
+    )
+
+    with caplog.at_level("WARNING", logger=llm_router.__name__):
+        with pytest.raises(llm_router.LLMProviderError, match="stopReason=content_filtered"):
+            await llm_router._call_bedrock(
+                model_id="bedrock/global.amazon.ergo-1.0",
+                system_prompt="",
+                messages=[{"role": "user", "content": "Test"}],
+                temperature=None,
+            )
+
+    assert empty_client.calls == 2
+    assert any("attempt 2/2" in rec.message and "content_filtered" in rec.message for rec in caplog.records)
+
+    async def fake_openai(clean_id, system_prompt, messages, temperature, max_tokens):
+        return f"fallback:{clean_id}"
+
+    monkeypatch.setattr(llm_router, "_call_openai", fake_openai)
+    monkeypatch.setattr(
+        llm_router,
+        "_get_model_status_map",
+        lambda candidates, db: _async_const({c: True for c in candidates}),
+    )
+    empty_client.calls = 0
+    reply, used_model = await llm_router.generate_chat_completion(
+        model_id="bedrock/global.amazon.ergo-1.0",
+        fallback_model_id="openai/gpt-4o-mini",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Hi"}],
+        temperature=None,
+        db=db_session,
+    )
+    assert empty_client.calls == 2
+    assert reply == "fallback:gpt-4o-mini"
+    assert used_model == "openai/gpt-4o-mini"

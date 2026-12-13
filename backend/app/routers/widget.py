@@ -1,4 +1,5 @@
 from collections import defaultdict, deque
+import logging
 from pathlib import Path
 import time
 from urllib.parse import urlparse
@@ -23,6 +24,8 @@ from app.services.chat_service import execute_agent_chat
 
 public_router = APIRouter(tags=["widget"])
 api_router = APIRouter(prefix="/widget", tags=["widget"])
+
+logger = logging.getLogger(__name__)
 
 _WIDGET_JS_PATH = Path(__file__).resolve().parent.parent / "static" / "widget.js"
 _LOCAL_DEV_HOSTS = {"localhost", "127.0.0.1", "::1"}
@@ -120,7 +123,6 @@ async def _get_agent_by_widget_key(
     result = await db.execute(
         select(AgentORM).where(
             AgentORM.widget_key == cleaned_key,
-            AgentORM.workspace_id == settings.default_workspace_id,
             AgentORM.archived_at.is_(None),
         )
     )
@@ -179,15 +181,52 @@ async def widget_chat(
     _validate_widget_origin(request, agent)
 
     session_id = (payload.session_id or "").strip() or f"w_sess_{uuid4().hex[:14]}"
-    result = await execute_agent_chat(
-        db=db,
-        agent=agent,
-        session_id=session_id,
-        message=payload.message,
-        is_sandbox=False,
-        history=None,
-        channel="web_widget",
-    )
+    try:
+        result = await execute_agent_chat(
+            db=db,
+            agent=agent,
+            session_id=session_id,
+            message=payload.message,
+            is_sandbox=False,
+            history=None,
+            channel="web_widget",
+        )
+    except HTTPException as exc:
+        if exc.status_code >= 500:
+            logger.error(
+                "Public widget chat upstream error for agent=%s session=%s: %s",
+                agent.id,
+                session_id,
+                exc.detail,
+            )
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail={
+                    "error_code": "UPSTREAM_UNAVAILABLE",
+                    "message": "Assistant is temporarily unavailable. Please try again.",
+                },
+            ) from exc
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail={
+                "error_code": "INVALID_REQUEST",
+                "message": "Unable to process this message.",
+            },
+        ) from exc
+    except Exception as exc:
+        logger.exception(
+            "Unexpected public widget chat error for agent=%s session=%s",
+            agent.id,
+            session_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error_code": "UPSTREAM_UNAVAILABLE",
+                "message": "Assistant is temporarily unavailable. Please try again.",
+            },
+        ) from exc
+
     return WidgetChatResponse(
         reply=result.reply,
         session_id=result.session_id,
@@ -222,6 +261,21 @@ async def create_widget_lead(
         company=(payload.company or "").strip() or None,
         notes=(payload.notes or "").strip() or None,
     )
-    db.add(lead)
-    await db.commit()
+    try:
+        db.add(lead)
+        await db.commit()
+    except Exception as exc:
+        await db.rollback()
+        logger.exception(
+            "Unexpected public widget lead error for agent=%s session=%s",
+            agent.id,
+            payload.session_id,
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail={
+                "error_code": "SERVICE_UNAVAILABLE",
+                "message": "Unable to submit request right now. Please try again.",
+            },
+        ) from exc
     return WidgetLeadCreateOut(status="ok", id=lead.id)

@@ -1,6 +1,7 @@
 import asyncio
 import logging
 import re
+import time
 from typing import Any
 
 import boto3
@@ -89,6 +90,58 @@ def _provider_has_credentials(provider: str) -> bool:
     return False
 
 
+_BEDROCK_EMPTY_RETRY_DELAY_SECONDS = 0.5
+
+
+def _call_bedrock_converse_once(
+    client: Any,
+    request_kwargs: dict[str, Any],
+    clean_model_id: str,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    inference_config = request_kwargs.get("inferenceConfig", {})
+    try:
+        return client.converse(**request_kwargs), request_kwargs
+    except ClientError as exc:
+        err = exc.response.get("Error", {})
+        code = err.get("Code", "ClientError")
+        msg = err.get("Message", str(exc))
+        if (
+            code == "ValidationException"
+            and "temperature" in msg.lower()
+            and "temperature" in inference_config
+        ):
+            logger.warning(
+                "Bedrock model '%s' rejected 'temperature'; retrying without temperature.",
+                clean_model_id,
+            )
+            retry_kwargs = {
+                **request_kwargs,
+                "inferenceConfig": {
+                    k: v for k, v in inference_config.items() if k != "temperature"
+                },
+            }
+            try:
+                return client.converse(**retry_kwargs), retry_kwargs
+            except ClientError as retry_exc:
+                retry_err = retry_exc.response.get("Error", {})
+                retry_code = retry_err.get("Code", "ClientError")
+                retry_msg = retry_err.get("Message", str(retry_exc))
+                raise LLMProviderError(
+                    f"Bedrock error ({retry_code}) for '{clean_model_id}' in {settings.aws_region}: {retry_msg}"
+                ) from retry_exc
+            except BotoCoreError as retry_exc:
+                raise LLMProviderError(
+                    f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {retry_exc}"
+                ) from retry_exc
+        raise LLMProviderError(
+            f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
+        ) from exc
+    except BotoCoreError as exc:
+        raise LLMProviderError(
+            f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {exc}"
+        ) from exc
+
+
 def _invoke_bedrock_converse(
     clean_model_id: str,
     system_prompt: str,
@@ -117,59 +170,43 @@ def _invoke_bedrock_converse(
     if system_prompt.strip():
         request_kwargs["system"] = [{"text": system_prompt.strip()}]
 
-    try:
-        response = client.converse(**request_kwargs)
-    except ClientError as exc:
-        err = exc.response.get("Error", {})
-        code = err.get("Code", "ClientError")
-        msg = err.get("Message", str(exc))
-        if (
-            code == "ValidationException"
-            and "temperature" in msg.lower()
-            and "temperature" in inference_config
-        ):
-            logger.warning(
-                "Bedrock model '%s' rejected 'temperature'; retrying without temperature.",
-                clean_model_id,
-            )
-            retry_kwargs = {
-                **request_kwargs,
-                "inferenceConfig": {
-                    k: v for k, v in inference_config.items() if k != "temperature"
-                },
-            }
-            try:
-                response = client.converse(**retry_kwargs)
-            except ClientError as retry_exc:
-                retry_err = retry_exc.response.get("Error", {})
-                retry_code = retry_err.get("Code", "ClientError")
-                retry_msg = retry_err.get("Message", str(retry_exc))
-                raise LLMProviderError(
-                    f"Bedrock error ({retry_code}) for '{clean_model_id}' in {settings.aws_region}: {retry_msg}"
-                ) from retry_exc
-            except BotoCoreError as retry_exc:
-                raise LLMProviderError(
-                    f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {retry_exc}"
-                ) from retry_exc
-        else:
-            raise LLMProviderError(
-                f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
-            ) from exc
-    except BotoCoreError as exc:
-        raise LLMProviderError(
-            f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {exc}"
-        ) from exc
-
-    parts = response.get("output", {}).get("message", {}).get("content", [])
-    text_blocks = [
-        part["text"] for part in parts if isinstance(part, dict) and "text" in part
-    ]
-    reply = "\n".join(text_blocks).strip()
-    if not reply:
-        raise LLMProviderError(
-            f"Bedrock returned an empty completion for '{clean_model_id}'"
+    active_kwargs = request_kwargs
+    last_stop_reason: Any = None
+    for attempt in (1, 2):
+        response, active_kwargs = _call_bedrock_converse_once(
+            client, active_kwargs, clean_model_id
         )
-    return reply
+        parts = response.get("output", {}).get("message", {}).get("content", [])
+        text_blocks = [
+            part["text"]
+            for part in parts
+            if isinstance(part, dict) and isinstance(part.get("text"), str)
+        ]
+        reply = "\n".join(text_blocks).strip()
+        if reply:
+            return reply
+
+        last_stop_reason = response.get("stopReason")
+        usage = response.get("usage")
+        block_keys = [
+            sorted(part.keys()) for part in parts if isinstance(part, dict)
+        ]
+        logger.warning(
+            "Bedrock returned an empty completion for '%s' (attempt %d/2): "
+            "stopReason=%s usage=%s content_block_keys=%s",
+            clean_model_id,
+            attempt,
+            last_stop_reason,
+            usage,
+            block_keys,
+        )
+        if attempt == 1:
+            time.sleep(_BEDROCK_EMPTY_RETRY_DELAY_SECONDS)
+
+    raise LLMProviderError(
+        f"Bedrock returned an empty completion for '{clean_model_id}' "
+        f"(stopReason={last_stop_reason})"
+    )
 
 
 async def _call_bedrock(

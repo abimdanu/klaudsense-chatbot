@@ -5,6 +5,7 @@ import pytest
 
 from app.routers import widget as widget_router
 from app.services import chat_service
+from app.services.llm_router import LLMProviderError
 
 pytestmark = pytest.mark.asyncio
 
@@ -20,6 +21,7 @@ async def test_widget_js_endpoint_and_cors_preflight(client: httpx.AsyncClient) 
     assert "/api/widget/config" in body
     assert "/api/widget/chat" in body
     assert "/api/widget/leads" in body
+    assert "data.detail" not in body
 
     preflight = await client.options(
         "/api/widget/chat",
@@ -241,3 +243,47 @@ async def test_widget_config_domain_allowlist_chat_leads_and_rate_limit(
     )
     assert limited.status_code == 429
     widget_router.clear_widget_rate_limits()
+
+
+async def test_widget_chat_sanitizes_upstream_provider_errors(
+    client: httpx.AsyncClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    widget_router.clear_widget_rate_limits()
+    suffix = uuid4().hex[:6]
+
+    create_agent_resp = await client.post(
+        "/api/agents",
+        json={"name": f"Sanitized Error Agent {suffix}"},
+    )
+    assert create_agent_resp.status_code == 201, create_agent_resp.text
+    agent_id = create_agent_resp.json()["id"]
+
+    patch_resp = await client.patch(
+        f"/api/agents/{agent_id}/widget",
+        json={"widget_enabled": True},
+    )
+    assert patch_resp.status_code == 200
+    widget_key = patch_resp.json()["widget_key"]
+
+    async def fake_retrieve(**_kw):
+        return []
+
+    async def failing_completion(**_kw):
+        raise LLMProviderError(
+            "Bedrock returned an empty completion for 'global.amazon.ergo-1.0' in ap-southeast-3"
+        )
+
+    monkeypatch.setattr(chat_service, "retrieve_chunks", fake_retrieve)
+    monkeypatch.setattr(chat_service, "generate_chat_completion", failing_completion)
+
+    resp = await client.post(
+        "/api/widget/chat",
+        json={"key": widget_key, "session_id": f"w_err_{suffix}", "message": "Halo"},
+    )
+    assert resp.status_code == 503
+    body_text = resp.text
+    payload = resp.json()
+    assert payload["detail"]["error_code"] == "UPSTREAM_UNAVAILABLE"
+    for forbidden in ("Bedrock", "global.amazon.ergo-1.0", "ap-southeast-3", "empty completion", "AWS"):
+        assert forbidden not in body_text

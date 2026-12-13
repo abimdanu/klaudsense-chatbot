@@ -376,6 +376,26 @@
       toggleLeadForm(false);
     });
 
+    function getFriendlyChatError(statusCode) {
+      if (statusCode === 429) {
+        return "Anda mengirim pesan terlalu cepat. Mohon tunggu beberapa saat sebelum mencoba lagi.";
+      }
+      if (statusCode === 403) {
+        return "Mohon maaf, layanan asisten tidak tersedia di halaman ini.";
+      }
+      return "Mohon maaf, saya sedang mengalami gangguan sementara. Silakan kirim ulang pesan Anda beberapa saat lagi.";
+    }
+
+    function getFriendlyLeadError(statusCode) {
+      if (statusCode === 429) {
+        return "Anda mengirim permintaan terlalu cepat. Mohon tunggu beberapa saat sebelum mencoba lagi.";
+      }
+      if (statusCode === 400 || statusCode === 422) {
+        return "Mohon lengkapi nama dan kontak (email atau WhatsApp) Anda.";
+      }
+      return "Mohon maaf, permintaan Anda belum dapat diproses saat ini. Silakan coba lagi beberapa saat lagi.";
+    }
+
     composeForm.addEventListener("submit", function (event) {
       event.preventDefault();
       if (isSending) return;
@@ -399,12 +419,12 @@
         }),
       })
         .then(function (res) {
-          return res.json().then(function (data) {
-            if (!res.ok) {
-              throw new Error(data.detail || "Unable to send message.");
-            }
-            return data;
-          });
+          if (!res.ok) {
+            var httpErr = new Error("widget_chat_error");
+            httpErr.status = res.status;
+            throw httpErr;
+          }
+          return res.json();
         })
         .then(function (data) {
           if (data.session_id) {
@@ -419,12 +439,10 @@
           saveMessages(messages);
         })
         .catch(function (err) {
+          var statusCode = err && typeof err.status === "number" ? err.status : 0;
           messages.push({
             role: "assistant",
-            content:
-              err && err.message
-                ? err.message
-                : "Sorry, something went wrong. Please try again.",
+            content: getFriendlyChatError(statusCode),
           });
           saveMessages(messages);
         })
@@ -469,12 +487,12 @@
         }),
       })
         .then(function (res) {
-          return res.json().then(function (data) {
-            if (!res.ok) {
-              throw new Error(data.detail || "Failed to submit details.");
-            }
-            return data;
-          });
+          if (!res.ok) {
+            var httpErr = new Error("widget_lead_error");
+            httpErr.status = res.status;
+            throw httpErr;
+          }
+          return res.json();
         })
         .then(function () {
           leadCard.reset();
@@ -492,8 +510,8 @@
           renderMessages();
         })
         .catch(function (err) {
-          leadErrorEl.textContent =
-            err && err.message ? err.message : "Failed to submit details.";
+          var statusCode = err && typeof err.status === "number" ? err.status : 0;
+          leadErrorEl.textContent = getFriendlyLeadError(statusCode);
           leadErrorEl.hidden = false;
         })
         .finally(function () {
