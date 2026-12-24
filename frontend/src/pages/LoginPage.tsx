@@ -223,7 +223,7 @@ export function LoginPage() {
                 Sign in
               </h1>
               <p className="mt-1.5 text-[13px] leading-[19px] text-white/50">
-                Use your Klaudsense AI Studio credentials to open your workspace.
+                Use your Kaio credentials to open your workspace.
               </p>
             </div>
 
