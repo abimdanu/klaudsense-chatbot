@@ -21,6 +21,8 @@ from app.models import (
     SkillORM,
     UserORM,
     UserSessionORM,
+    WhatsAppChannelORM,
+    WhatsAppProcessedMessageORM,
     WidgetLeadORM,
     WorkspaceMembershipORM,
     WorkspaceORM,
@@ -41,6 +43,8 @@ class _DbBaseline:
     skill_ids: set[str]
     model_ids: set[str]
     lead_ids: set[str]
+    whatsapp_channel_ids: set[str]
+    whatsapp_processed_ids: set[str]
     session_ids: set[str]
     membership_ids: set[str]
     user_ids: set[str]
@@ -55,6 +59,18 @@ async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
     skill_ids = set((await session.execute(select(SkillORM.id))).scalars().all())
     model_ids = set((await session.execute(select(ModelConfigORM.id))).scalars().all())
     lead_ids = set((await session.execute(select(WidgetLeadORM.id))).scalars().all())
+    whatsapp_channel_ids = set(
+        (await session.execute(select(WhatsAppChannelORM.id))).scalars().all()
+    )
+    whatsapp_processed_ids = set(
+        (
+            await session.execute(
+                select(WhatsAppProcessedMessageORM.external_message_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
     session_ids = set((await session.execute(select(UserSessionORM.id))).scalars().all())
     membership_ids = set(
         (await session.execute(select(WorkspaceMembershipORM.id))).scalars().all()
@@ -69,6 +85,8 @@ async def _snapshot_baseline(session: AsyncSession) -> _DbBaseline:
         skill_ids=skill_ids,
         model_ids=model_ids,
         lead_ids=lead_ids,
+        whatsapp_channel_ids=whatsapp_channel_ids,
+        whatsapp_processed_ids=whatsapp_processed_ids,
         session_ids=session_ids,
         membership_ids=membership_ids,
         user_ids=user_ids,
@@ -105,6 +123,38 @@ async def _cleanup_since_baseline(
     )
     if new_user_ids:
         await session.execute(delete(UserORM).where(UserORM.id.in_(new_user_ids)))
+
+    new_whatsapp_processed_ids = (
+        set(
+            (
+                await session.execute(
+                    select(WhatsAppProcessedMessageORM.external_message_id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        - baseline.whatsapp_processed_ids
+    )
+    if new_whatsapp_processed_ids:
+        await session.execute(
+            delete(WhatsAppProcessedMessageORM).where(
+                WhatsAppProcessedMessageORM.external_message_id.in_(
+                    new_whatsapp_processed_ids
+                )
+            )
+        )
+
+    new_whatsapp_channel_ids = (
+        set((await session.execute(select(WhatsAppChannelORM.id))).scalars().all())
+        - baseline.whatsapp_channel_ids
+    )
+    if new_whatsapp_channel_ids:
+        await session.execute(
+            delete(WhatsAppChannelORM).where(
+                WhatsAppChannelORM.id.in_(new_whatsapp_channel_ids)
+            )
+        )
 
     new_lead_ids = set((await session.execute(select(WidgetLeadORM.id))).scalars().all()) - baseline.lead_ids
     if new_lead_ids:

@@ -57,6 +57,18 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openai_api_key: str = ""
 
+    waha_base_url: str = "http://127.0.0.1:3000"
+    waha_api_key: str = "kaio-dev-waha-key"
+    waha_webhook_secret: str = "kaio-dev-waha-webhook-secret"
+    waha_webhook_url: str = "http://host.docker.internal:8000/api/webhooks/waha"
+    waha_default_session: str = "default"
+    whatsapp_typing_delay_seconds: float = 1.5
+    whatsapp_seen_to_typing_delay_seconds: float = 2.0
+    whatsapp_min_typing_duration_seconds: float = 2.5
+    whatsapp_unsupported_media_reply: str = (
+        "Maaf, saat ini aku baru bisa membaca pesan teks ya. Boleh ketik pertanyaannya?"
+    )
+
     @property
     def cors_origin_list(self) -> list[str]:
         return [

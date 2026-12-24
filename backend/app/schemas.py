@@ -306,7 +306,7 @@ class ConversationOut(BaseModel):
     session_id: str
     agent_id: str
     agent_name: str
-    channel: Literal["web_widget", "sandbox"]
+    channel: Literal["web_widget", "sandbox", "whatsapp"]
     last_message_preview: str
     message_count: int = 0
     lead_name: str | None = None
@@ -446,3 +446,31 @@ class WorkspaceMembershipItemOut(BaseModel):
 
 class WorkspaceSwitchIn(BaseModel):
     workspace_id: str = Field(min_length=1, max_length=64)
+
+
+WhatsAppChannelStatus = Literal["STOPPED", "STARTING", "SCAN_QR_CODE", "WORKING", "FAILED"]
+
+
+class WhatsAppChannelOut(BaseModel):
+    id: str
+    session_name: str
+    agent_id: str | None = None
+    agent_name: str | None = None
+    is_enabled: bool
+    status: WhatsAppChannelStatus
+    phone_number: str | None = None
+    push_name: str | None = None
+    last_error: str | None = None
+    waha_reachable: bool = True
+    updated_at: datetime
+
+
+class WhatsAppChannelUpdateIn(BaseModel):
+    agent_id: str | None = None
+    is_enabled: bool | None = None
+
+
+class WhatsAppQrOut(BaseModel):
+    status: WhatsAppChannelStatus
+    mimetype: str | None = None
+    data: str | None = None

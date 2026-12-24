@@ -627,3 +627,79 @@ class WidgetLeadORM(Base):
         default=utc_now,
         server_default=text("now()"),
     )
+
+
+class WhatsAppChannelORM(Base):
+    __tablename__ = "whatsapp_channels"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('STOPPED', 'STARTING', 'SCAN_QR_CODE', 'WORKING', 'FAILED')",
+            name="ck_whatsapp_channels_status",
+        ),
+        UniqueConstraint(
+            "workspace_id",
+            "session_name",
+            name="uq_whatsapp_channels_ws_session",
+        ),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    workspace_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("workspaces.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    session_name: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="default",
+        server_default=text("'default'"),
+    )
+    agent_id: Mapped[str | None] = mapped_column(
+        String(64),
+        ForeignKey("agents.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    is_enabled: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    status: Mapped[str] = mapped_column(
+        String(32),
+        nullable=False,
+        default="STOPPED",
+        server_default=text("'STOPPED'"),
+    )
+    phone_number: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    push_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    last_error: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        onupdate=utc_now,
+        server_default=text("now()"),
+    )
+
+
+class WhatsAppProcessedMessageORM(Base):
+    __tablename__ = "whatsapp_processed_messages"
+
+    external_message_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    session_name: Mapped[str] = mapped_column(String(64), nullable=False)
+    chat_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utc_now,
+        server_default=text("now()"),
+    )

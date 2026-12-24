@@ -11,12 +11,14 @@ from app.database import AsyncSessionLocal, engine
 from app.routers import (
     agents,
     auth,
+    channels_whatsapp,
     chat,
     conversations,
     health,
     knowledge,
     models,
     skills,
+    webhooks_waha,
     widget,
     workspaces,
 )
@@ -81,6 +83,7 @@ app.include_router(health.router)
 app.include_router(health.router, prefix="/api")
 app.include_router(widget.public_router)
 app.include_router(widget.api_router, prefix="/api")
+app.include_router(webhooks_waha.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
 
 # Protected Studio trust zone: fail-closed session + workspace membership + CSRF enforcement.
@@ -92,3 +95,6 @@ app.include_router(skills.router, prefix="/api", dependencies=_studio_dependenci
 app.include_router(models.router, prefix="/api", dependencies=_studio_dependencies)
 app.include_router(conversations.router, prefix="/api", dependencies=_studio_dependencies)
 app.include_router(chat.router, prefix="/api", dependencies=_studio_dependencies)
+app.include_router(
+    channels_whatsapp.router, prefix="/api", dependencies=_studio_dependencies
+)
