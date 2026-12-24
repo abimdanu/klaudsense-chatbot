@@ -25,6 +25,9 @@ import type {
   ModelConfig,
   PersonalityPreset,
   Skill,
+  WhatsAppChannel,
+  WhatsAppChannelUpdatePayload,
+  WhatsAppQrResponse,
   WidgetLead,
 } from "../types/kaio";
 import { toKebabSlug } from "../utils/format";
@@ -210,6 +213,20 @@ export interface SaveModelPayload {
 const mockKnowledgeContent = new Map<string, string>();
 const mockKnowledgeUpdatedAt = new Map<string, string>();
 const mockWidgetLeads: WidgetLead[] = [];
+
+let mockWhatsAppChannel: WhatsAppChannel = {
+  id: "wa_mock_default",
+  session_name: "default",
+  agent_id: null,
+  agent_name: null,
+  is_enabled: false,
+  status: "STOPPED",
+  phone_number: null,
+  push_name: null,
+  last_error: null,
+  waha_reachable: true,
+  updated_at: new Date().toISOString(),
+};
 
 const DEFAULT_MOCK_SESSION: AuthSession = {
   user: {
@@ -1452,5 +1469,98 @@ export const api = {
     return structuredClone(
       mockWidgetLeads.filter((lead) => lead.agent_id === agentId)
     );
+  },
+
+  async getWhatsAppChannel(): Promise<WhatsAppChannel> {
+    if (!USE_MOCKS) {
+      return requestJson<WhatsAppChannel>("/api/channels/whatsapp");
+    }
+    await wait(60);
+    return structuredClone(mockWhatsAppChannel);
+  },
+
+  async updateWhatsAppChannel(
+    payload: WhatsAppChannelUpdatePayload
+  ): Promise<WhatsAppChannel> {
+    if (!USE_MOCKS) {
+      return requestJson<WhatsAppChannel>("/api/channels/whatsapp", {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      });
+    }
+    await wait(60);
+    const nextAgentId =
+      payload.agent_id !== undefined ? payload.agent_id : mockWhatsAppChannel.agent_id;
+    const foundAgent = nextAgentId
+      ? store.agents.find((item) => item.id === nextAgentId)
+      : undefined;
+    mockWhatsAppChannel = {
+      ...mockWhatsAppChannel,
+      agent_id: nextAgentId,
+      agent_name: foundAgent?.name ?? null,
+      is_enabled:
+        payload.is_enabled !== undefined
+          ? payload.is_enabled
+          : mockWhatsAppChannel.is_enabled,
+      updated_at: new Date().toISOString(),
+    };
+    return structuredClone(mockWhatsAppChannel);
+  },
+
+  async connectWhatsAppChannel(agentId?: string): Promise<WhatsAppChannel> {
+    if (!USE_MOCKS) {
+      return requestJson<WhatsAppChannel>("/api/channels/whatsapp/connect", {
+        method: "POST",
+        body: JSON.stringify(agentId ? { agent_id: agentId } : {}),
+      });
+    }
+    await wait(120);
+    const nextAgentId = agentId ?? mockWhatsAppChannel.agent_id;
+    if (!nextAgentId) {
+      throw new ApiError("Assign an AI agent before connecting WhatsApp.", 400);
+    }
+    const foundAgent = store.agents.find((item) => item.id === nextAgentId);
+    mockWhatsAppChannel = {
+      ...mockWhatsAppChannel,
+      agent_id: nextAgentId,
+      agent_name: foundAgent?.name ?? null,
+      is_enabled: true,
+      status: "SCAN_QR_CODE",
+      last_error: null,
+      waha_reachable: true,
+      updated_at: new Date().toISOString(),
+    };
+    return structuredClone(mockWhatsAppChannel);
+  },
+
+  async getWhatsAppQr(): Promise<WhatsAppQrResponse> {
+    if (!USE_MOCKS) {
+      return requestJson<WhatsAppQrResponse>("/api/channels/whatsapp/qr");
+    }
+    await wait(60);
+    return {
+      status: mockWhatsAppChannel.status,
+      mimetype: null,
+      data: null,
+    };
+  },
+
+  async disconnectWhatsAppChannel(): Promise<WhatsAppChannel> {
+    if (!USE_MOCKS) {
+      return requestJson<WhatsAppChannel>("/api/channels/whatsapp/disconnect", {
+        method: "POST",
+      });
+    }
+    await wait(80);
+    mockWhatsAppChannel = {
+      ...mockWhatsAppChannel,
+      is_enabled: false,
+      status: "STOPPED",
+      phone_number: null,
+      push_name: null,
+      last_error: null,
+      updated_at: new Date().toISOString(),
+    };
+    return structuredClone(mockWhatsAppChannel);
   },
 };

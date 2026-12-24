@@ -17,13 +17,25 @@ import {
   formatSourcesUsed,
 } from "../utils/format";
 
-type ChannelFilter = "all" | "web_widget" | "sandbox";
+type ChannelFilter = "all" | "web_widget" | "whatsapp" | "sandbox";
 
 const FILTER_OPTIONS: SegmentedOption<ChannelFilter>[] = [
   { value: "all", label: "All" },
   { value: "web_widget", label: "Web Widget" },
+  { value: "whatsapp", label: "WhatsApp" },
   { value: "sandbox", label: "Sandbox" },
 ];
+
+function formatSessionDisplay(conv: Conversation): string {
+  if (conv.channel === "whatsapp" && conv.session_id.startsWith("wa:")) {
+    const raw = conv.session_id.slice(3).split("@", 1)[0].split(":", 1)[0];
+    if (/^\d+$/.test(raw)) {
+      return `+${raw}`;
+    }
+    return raw || conv.session_id;
+  }
+  return conv.session_id;
+}
 
 function TranscriptEmptyGraphic() {
   return (
@@ -60,6 +72,14 @@ function TranscriptEmptyGraphic() {
 }
 
 function ChannelBadge({ channel }: { channel: Conversation["channel"] }) {
+  if (channel === "whatsapp") {
+    return (
+      <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium uppercase tracking-wider text-emerald-300">
+        <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+        WHATSAPP
+      </span>
+    );
+  }
   const isSandbox = channel === "sandbox";
   return (
     <span
@@ -333,7 +353,7 @@ export function ConversationsPage() {
               </p>
               <p className="mt-1 text-xs text-ink-muted">
                 {filter === "all"
-                  ? "Widget and sandbox sessions will appear here."
+                  ? "Web widget, WhatsApp, and sandbox sessions will appear here."
                   : "No sessions match the selected channel filter."}
               </p>
             </div>
@@ -364,7 +384,7 @@ export function ConversationsPage() {
 
                   <div className="mt-2 flex items-center justify-between gap-2">
                     <p className="min-w-0 truncate font-mono text-[11px] font-medium text-ink">
-                      {conv.session_id}
+                      {formatSessionDisplay(conv)}
                     </p>
                     {conv.lead_name && <LeadBadge leadName={conv.lead_name} />}
                   </div>
@@ -440,7 +460,7 @@ export function ConversationsPage() {
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <span className="font-mono text-[13px] font-semibold text-ink">
-                    {selectedConversation.session_id}
+                    {formatSessionDisplay(selectedConversation)}
                   </span>
                   <ChannelBadge channel={selectedConversation.channel} />
                   {selectedConversation.lead_name && (

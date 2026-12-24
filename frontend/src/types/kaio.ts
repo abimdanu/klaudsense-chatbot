@@ -202,12 +202,44 @@ export interface Conversation {
   session_id: string;
   agent_id: string;
   agent_name: string;
-  channel: "web_widget" | "sandbox";
+  channel: "web_widget" | "sandbox" | "whatsapp";
   last_message_preview: string;
   message_count: number;
   lead_name: string | null;
   updated_at: string;
   created_at: string;
+}
+
+export type WhatsAppChannelStatus =
+  | "STOPPED"
+  | "STARTING"
+  | "SCAN_QR_CODE"
+  | "WORKING"
+  | "FAILED";
+
+export interface WhatsAppChannel {
+  id: string;
+  session_name: string;
+  agent_id: string | null;
+  agent_name: string | null;
+  is_enabled: boolean;
+  status: WhatsAppChannelStatus;
+  phone_number: string | null;
+  push_name: string | null;
+  last_error: string | null;
+  waha_reachable: boolean;
+  updated_at: string;
+}
+
+export interface WhatsAppChannelUpdatePayload {
+  agent_id?: string | null;
+  is_enabled?: boolean;
+}
+
+export interface WhatsAppQrResponse {
+  status: WhatsAppChannelStatus;
+  mimetype: string | null;
+  data: string | null;
 }
 
 export interface ChatHistoryMessage {
