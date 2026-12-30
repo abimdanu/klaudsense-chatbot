@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { Info, Trash2, X } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDown, Info, RefreshCw, Trash2, X } from "lucide-react";
 import { useSearchParams } from "react-router-dom";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
@@ -36,6 +36,23 @@ function formatSessionDisplay(conv: Conversation): string {
   }
   return conv.session_id;
 }
+
+function resolveConversationTitle(conv: Conversation): {
+  name: string | null;
+  sessionLabel: string;
+  primary: string;
+} {
+  const name = conv.lead_name?.trim() || conv.visitor_name?.trim() || null;
+  const sessionLabel = formatSessionDisplay(conv);
+  return {
+    name,
+    sessionLabel,
+    primary: name ?? sessionLabel,
+  };
+}
+
+const POLL_INTERVAL_MS = 5000;
+const NEAR_BOTTOM_THRESHOLD_PX = 80;
 
 function TranscriptEmptyGraphic() {
   return (
@@ -98,11 +115,10 @@ function ChannelBadge({ channel }: { channel: Conversation["channel"] }) {
   );
 }
 
-function LeadBadge({ leadName }: { leadName: string }) {
+function LeadBadge() {
   return (
-    <span className="inline-flex max-w-[180px] items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/15 px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-emerald-300">
-      <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
-      <span className="truncate">LEAD · {leadName}</span>
+    <span className="inline-flex shrink-0 items-center rounded border border-emerald-500/35 bg-emerald-500/12 px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-emerald-300">
+      HOT LEAD
     </span>
   );
 }
@@ -118,11 +134,25 @@ export function ConversationsPage() {
   const [filter, setFilter] = useState<ChannelFilter>("all");
   const [hideShort, setHideShort] = useState(false);
   const [loadingList, setLoadingList] = useState(true);
+  const [refreshingManual, setRefreshingManual] = useState(false);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [hasNewMessages, setHasNewMessages] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [sessionMissingNotice, setSessionMissingNotice] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Conversation | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const hasInitializedSelectionRef = useRef(false);
+  const pollInFlightRef = useRef(false);
+  const loadedMessagesConvIdRef = useRef<string | null>(null);
+  const loadedMessagesSigRef = useRef<string | null>(null);
+  const messagesCountRef = useRef(0);
+  const transcriptScrollRef = useRef<HTMLDivElement | null>(null);
+  const pendingAutoScrollRef = useRef(false);
+
+  useEffect(() => {
+    messagesCountRef.current = messages.length;
+  }, [messages.length]);
 
   const clearSessionParam = useCallback(() => {
     setSearchParams(
@@ -136,24 +166,74 @@ export function ConversationsPage() {
     );
   }, [setSearchParams]);
 
-  const loadConversations = useCallback(async () => {
-    setLoadingList(true);
-    setError(null);
-    try {
-      const list = await api.getConversations();
-      setConversations(list);
-      setSelectedId((prev) => prev ?? list[0]?.id ?? null);
-    } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "Failed to load conversations."
-      );
-    } finally {
-      setLoadingList(false);
-    }
-  }, []);
+  const loadConversations = useCallback(
+    async (options?: { silent?: boolean; manual?: boolean }) => {
+      const silent = options?.silent ?? false;
+      const manual = options?.manual ?? false;
+      if (silent && pollInFlightRef.current) return;
+
+      pollInFlightRef.current = true;
+      if (!silent) {
+        setLoadingList(true);
+        setError(null);
+      } else if (manual) {
+        setRefreshingManual(true);
+      }
+
+      try {
+        const list = await api.getConversations();
+        setConversations(list);
+        setSelectedId((prev) => {
+          if (!hasInitializedSelectionRef.current) {
+            hasInitializedSelectionRef.current = true;
+            return prev ?? list[0]?.id ?? null;
+          }
+          if (prev === null) return null;
+          return list.some((c) => c.id === prev) ? prev : null;
+        });
+        if (manual) {
+          setError(null);
+        }
+      } catch (err) {
+        if (!silent || manual) {
+          setError(
+            err instanceof Error ? err.message : "Failed to load conversations."
+          );
+        }
+      } finally {
+        pollInFlightRef.current = false;
+        if (!silent) {
+          setLoadingList(false);
+        } else if (manual) {
+          setRefreshingManual(false);
+        }
+      }
+    },
+    []
+  );
 
   useEffect(() => {
     void loadConversations();
+  }, [loadConversations]);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") {
+        void loadConversations({ silent: true });
+      }
+    }, POLL_INTERVAL_MS);
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === "visible") {
+        void loadConversations({ silent: true });
+      }
+    }
+
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+    };
   }, [loadConversations]);
 
   useEffect(() => {
@@ -199,6 +279,28 @@ export function ConversationsPage() {
     [filteredConversations, selectedId]
   );
 
+  const selectedConversationTitle = useMemo(
+    () => (selectedConversation ? resolveConversationTitle(selectedConversation) : null),
+    [selectedConversation]
+  );
+
+  const selectedMessagesSignature = selectedConversation
+    ? `${selectedConversation.id}:${selectedConversation.updated_at}:${selectedConversation.message_count}`
+    : null;
+
+  useEffect(() => {
+    setHasNewMessages(false);
+  }, [selectedId]);
+
+  useEffect(() => {
+    if (!pendingAutoScrollRef.current) return;
+    pendingAutoScrollRef.current = false;
+    const el = transcriptScrollRef.current;
+    if (el) {
+      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    }
+  }, [messages]);
+
   async function handleConfirmDelete() {
     if (!deleteTarget || deleting) return;
     const target = deleteTarget;
@@ -238,24 +340,55 @@ export function ConversationsPage() {
   useEffect(() => {
     let active = true;
     async function loadMessages() {
-      if (!selectedConversation) {
+      if (!selectedConversation || !selectedMessagesSignature) {
+        loadedMessagesConvIdRef.current = null;
+        loadedMessagesSigRef.current = null;
         setMessages([]);
+        setHasNewMessages(false);
         return;
       }
-      setLoadingMessages(true);
+
+      if (loadedMessagesSigRef.current === selectedMessagesSignature) {
+        return;
+      }
+
+      const isSameConversation =
+        loadedMessagesConvIdRef.current === selectedConversation.id;
+      if (!isSameConversation) {
+        setLoadingMessages(true);
+        setHasNewMessages(false);
+      }
+
       try {
         const list = await api.getConversationMessages(selectedConversation.id);
-        if (active) {
-          setMessages(list);
+        if (!active) return;
+
+        const el = transcriptScrollRef.current;
+        const wasNearBottom =
+          !el ||
+          el.scrollHeight - el.scrollTop - el.clientHeight <=
+            NEAR_BOTTOM_THRESHOLD_PX;
+        const hadNewTurns =
+          isSameConversation && list.length > messagesCountRef.current;
+
+        loadedMessagesConvIdRef.current = selectedConversation.id;
+        loadedMessagesSigRef.current = selectedMessagesSignature;
+
+        if (hadNewTurns && wasNearBottom) {
+          pendingAutoScrollRef.current = true;
+        } else if (hadNewTurns && !wasNearBottom) {
+          setHasNewMessages(true);
         }
+
+        setMessages(list);
       } catch (err) {
-        if (active) {
+        if (active && !isSameConversation) {
           setError(
             err instanceof Error ? err.message : "Failed to load transcript."
           );
         }
       } finally {
-        if (active) {
+        if (active && !isSameConversation) {
           setLoadingMessages(false);
         }
       }
@@ -264,7 +397,7 @@ export function ConversationsPage() {
     return () => {
       active = false;
     };
-  }, [selectedConversation]);
+  }, [selectedConversation, selectedMessagesSignature]);
 
   return (
     <div className="flex h-[calc(100vh-48px)] w-full flex-col overflow-hidden md:flex-row">
@@ -282,9 +415,27 @@ export function ConversationsPage() {
                 Conversations
               </h1>
             </div>
-            <span className="font-mono text-[11px] text-ink-muted tabular-nums">
-              {filteredConversations.length} SESSIONS
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="font-mono text-[11px] text-ink-muted tabular-nums">
+                {filteredConversations.length} SESSIONS
+              </span>
+              <Tooltip content="Refresh conversations" side="bottom">
+                <button
+                  type="button"
+                  onClick={() =>
+                    void loadConversations({ silent: true, manual: true })
+                  }
+                  aria-label="Refresh conversations"
+                  className="flex h-7 w-7 items-center justify-center rounded-md border border-outline bg-card text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated hover:text-ink"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${refreshingManual ? "animate-spin" : ""}`}
+                    strokeWidth={1.5}
+                    aria-hidden="true"
+                  />
+                </button>
+              </Tooltip>
+            </div>
           </div>
 
           <SegmentedControl
@@ -362,6 +513,7 @@ export function ConversationsPage() {
           {!loadingList &&
             filteredConversations.map((conv) => {
               const active = conv.id === selectedConversation?.id;
+              const titleInfo = resolveConversationTitle(conv);
               return (
                 <button
                   key={conv.id}
@@ -383,10 +535,16 @@ export function ConversationsPage() {
                   </div>
 
                   <div className="mt-2 flex items-center justify-between gap-2">
-                    <p className="min-w-0 truncate font-mono text-[11px] font-medium text-ink">
-                      {formatSessionDisplay(conv)}
+                    <p
+                      className={
+                        titleInfo.name
+                          ? "min-w-0 truncate text-[13px] font-medium text-ink"
+                          : "min-w-0 truncate font-mono text-[11px] font-medium text-ink"
+                      }
+                    >
+                      {titleInfo.primary}
                     </p>
-                    {conv.lead_name && <LeadBadge leadName={conv.lead_name} />}
+                    {conv.lead_name && <LeadBadge />}
                   </div>
 
                   <div className="mt-0.5 flex items-center justify-between gap-2">
@@ -459,19 +617,33 @@ export function ConversationsPage() {
             <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-outline bg-surface px-5 py-3.5">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="font-mono text-[13px] font-semibold text-ink">
-                    {formatSessionDisplay(selectedConversation)}
+                  <span
+                    className={
+                      selectedConversationTitle?.name
+                        ? "text-sm font-semibold text-ink"
+                        : "font-mono text-[13px] font-semibold text-ink"
+                    }
+                  >
+                    {selectedConversationTitle?.primary}
                   </span>
                   <ChannelBadge channel={selectedConversation.channel} />
-                  {selectedConversation.lead_name && (
-                    <LeadBadge leadName={selectedConversation.lead_name} />
-                  )}
+                  {selectedConversation.lead_name && <LeadBadge />}
                 </div>
                 <p className="mt-0.5 text-xs text-ink-muted">
                   Agent:{" "}
                   <span className="font-medium text-ink">
                     {selectedConversation.agent_name}
                   </span>
+                  {selectedConversationTitle?.name && (
+                    <>
+                      <span className="mx-1.5" aria-hidden="true">
+                        ·
+                      </span>
+                      <span className="font-mono text-[11px] text-slate-400">
+                        {selectedConversationTitle.sessionLabel}
+                      </span>
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -504,85 +676,118 @@ export function ConversationsPage() {
               </div>
             </header>
 
-            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5">
-              {loadingMessages ? (
-                <div className="space-y-3" aria-busy="true">
-                  {[0, 1].map((slot) => (
-                    <div
-                      key={slot}
-                      className="h-20 max-w-xl animate-pulse rounded-lg border border-outline bg-card"
-                    />
-                  ))}
-                </div>
-              ) : messages.length === 0 ? (
-                <EmptyState
-                  illustration={<TranscriptEmptyGraphic />}
-                  title="No messages in session"
-                  description="This session has not recorded any turns yet."
-                />
-              ) : (
-                <div className="mx-auto w-full max-w-4xl space-y-4">
-                  {messages.map((message) => {
-                    const isUser = message.role === "user";
-                    return (
+            <div className="relative min-h-0 flex-1">
+              <div
+                ref={transcriptScrollRef}
+                onScroll={() => {
+                  const el = transcriptScrollRef.current;
+                  if (
+                    hasNewMessages &&
+                    el &&
+                    el.scrollHeight - el.scrollTop - el.clientHeight <=
+                      NEAR_BOTTOM_THRESHOLD_PX
+                  ) {
+                    setHasNewMessages(false);
+                  }
+                }}
+                className="h-full overflow-y-auto px-5 py-5"
+              >
+                {loadingMessages ? (
+                  <div className="space-y-3" aria-busy="true">
+                    {[0, 1].map((slot) => (
                       <div
-                        key={message.id}
-                        className={`flex ${isUser ? "justify-start" : "justify-end"}`}
-                      >
+                        key={slot}
+                        className="h-20 max-w-xl animate-pulse rounded-lg border border-outline bg-card"
+                      />
+                    ))}
+                  </div>
+                ) : messages.length === 0 ? (
+                  <EmptyState
+                    illustration={<TranscriptEmptyGraphic />}
+                    title="No messages in session"
+                    description="This session has not recorded any turns yet."
+                  />
+                ) : (
+                  <div className="mx-auto w-full max-w-4xl space-y-4">
+                    {messages.map((message) => {
+                      const isUser = message.role === "user";
+                      return (
                         <div
-                          className={`max-w-[82%] rounded-lg border px-4 py-3 text-[13px] leading-5 text-ink ${
-                            isUser
-                              ? "border-outline bg-card"
-                              : "border-active-nav-border bg-bubble-user"
-                          }`}
+                          key={message.id}
+                          className={`flex ${isUser ? "justify-start" : "justify-end"}`}
                         >
-                          <div className="mb-1.5 flex items-center justify-between gap-4 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
-                            <span>{isUser ? "VISITOR" : "ASSISTANT"}</span>
-                            <Tooltip content={formatDateTime(message.created_at)} side="top">
-                              <time
-                                dateTime={message.created_at}
-                                className="whitespace-nowrap tabular-nums"
-                              >
-                                {formatLocalTime(message.created_at)}
-                              </time>
-                            </Tooltip>
-                          </div>
-
-                          {isUser ? (
-                            <p className="whitespace-pre-wrap break-words">
-                              {message.content}
-                            </p>
-                          ) : (
-                            <MarkdownMessage content={message.content} />
-                          )}
-
-                          {!isUser && (
-                            <div className="mt-3 space-y-1 border-t border-outline pt-2.5 font-mono text-[11px] leading-4 text-ink-muted tabular-nums">
-                              <p>
-                                <span>Sources used: </span>
-                                <span className="text-ink">
-                                  {formatSourcesUsed(message.sources_used)}
-                                </span>
-                              </p>
-                              <div className="flex items-center justify-between gap-3">
-                                {message.model_used && (
-                                  <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
-                                    {formatModelId(message.model_used)}
-                                  </span>
-                                )}
-                                {message.latency_ms !== undefined && (
-                                  <span className="shrink-0 whitespace-nowrap tabular-nums">
-                                    {message.latency_ms} ms
-                                  </span>
-                                )}
-                              </div>
+                          <div
+                            className={`max-w-[82%] rounded-lg border px-4 py-3 text-[13px] leading-5 text-ink ${
+                              isUser
+                                ? "border-outline bg-card"
+                                : "border-active-nav-border bg-bubble-user"
+                            }`}
+                          >
+                            <div className="mb-1.5 flex items-center justify-between gap-4 font-mono text-[10px] uppercase tracking-[0.06em] text-ink-muted">
+                              <span>{isUser ? "VISITOR" : "ASSISTANT"}</span>
+                              <Tooltip content={formatDateTime(message.created_at)} side="top">
+                                <time
+                                  dateTime={message.created_at}
+                                  className="whitespace-nowrap tabular-nums"
+                                >
+                                  {formatLocalTime(message.created_at)}
+                                </time>
+                              </Tooltip>
                             </div>
-                          )}
+
+                            {isUser ? (
+                              <p className="whitespace-pre-wrap break-words">
+                                {message.content}
+                              </p>
+                            ) : (
+                              <MarkdownMessage content={message.content} />
+                            )}
+
+                            {!isUser && (
+                              <div className="mt-3 space-y-1 border-t border-outline pt-2.5 font-mono text-[11px] leading-4 text-ink-muted tabular-nums">
+                                <p>
+                                  <span>Sources used: </span>
+                                  <span className="text-ink">
+                                    {formatSourcesUsed(message.sources_used)}
+                                  </span>
+                                </p>
+                                <div className="flex items-center justify-between gap-3">
+                                  {message.model_used && (
+                                    <span className="min-w-0 truncate font-mono text-[11px] text-slate-400">
+                                      {formatModelId(message.model_used)}
+                                    </span>
+                                  )}
+                                  {message.latency_ms !== undefined && (
+                                    <span className="shrink-0 whitespace-nowrap tabular-nums">
+                                      {message.latency_ms} ms
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {hasNewMessages && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = transcriptScrollRef.current;
+                    if (el) {
+                      el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+                    }
+                    setHasNewMessages(false);
+                  }}
+                  className="absolute bottom-4 left-1/2 z-10 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-md border border-active-nav-border bg-card px-3 py-1.5 text-xs font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
+                >
+                  <ArrowDown className="h-3.5 w-3.5" strokeWidth={1.5} aria-hidden="true" />
+                  New messages
+                </button>
               )}
             </div>
           </>

@@ -208,6 +208,7 @@ export interface Conversation {
   last_message_preview: string;
   message_count: number;
   lead_name: string | null;
+  visitor_name?: string | null;
   updated_at: string;
   created_at: string;
 }
