@@ -1,7 +1,7 @@
 from unittest.mock import MagicMock
 from uuid import uuid4
 
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import BotoCoreError, ClientError, ReadTimeoutError
 import httpx
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -91,6 +91,10 @@ async def test_call_bedrock_formats_converse_payload_and_strips_prefix(
         temperature=0.2,
     )
     assert reply == "Jakarta Nova reply"
+    boto_config = captured_client_kwargs.pop("config")
+    assert boto_config.connect_timeout == 5
+    assert boto_config.read_timeout == 18
+    assert boto_config.retries == {"total_max_attempts": 1, "mode": "standard"}
     assert captured_client_kwargs == {
         "region_name": "ap-southeast-3",
         "aws_access_key_id": "AKIAEXAMPLE12345",
@@ -1172,5 +1176,98 @@ async def test_bedrock_persistent_throttling_raises_and_triggers_fallback(
         db=db_session,
     )
     assert fake_client.calls == 3
+    assert reply == "fallback:gpt-4o-mini"
+    assert used_model == "openai/gpt-4o-mini"
+
+
+def test_invoke_bedrock_converse_applies_strict_boto_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured_kwargs: dict = {}
+
+    class FakeBedrockClient:
+        def converse(self, **_kwargs):
+            return {
+                "stopReason": "end_turn",
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"text": "OK"}],
+                    }
+                },
+            }
+
+    def fake_boto3_client(service_name: str, **kwargs):
+        assert service_name == "bedrock-runtime"
+        captured_kwargs.update(kwargs)
+        return FakeBedrockClient()
+
+    monkeypatch.setattr(llm_router.boto3, "client", fake_boto3_client)
+    monkeypatch.setattr(settings, "aws_region", "ap-southeast-3")
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+
+    reply = llm_router._invoke_bedrock_converse(
+        clean_model_id="global.amazon.ergo-1.0",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Ping"}],
+        temperature=None,
+        max_tokens=4096,
+    )
+
+    assert reply == "OK"
+    config = captured_kwargs["config"]
+    assert config.connect_timeout == 5
+    assert config.read_timeout == 18
+    assert config.retries == {"total_max_attempts": 1, "mode": "standard"}
+
+
+@pytest.mark.asyncio
+async def test_bedrock_read_timeout_fails_over_to_fallback_model(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "aws_region", "ap-southeast-3")
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-live-test-key")
+
+    class TimeoutBedrockClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **_kwargs):
+            self.calls += 1
+            raise ReadTimeoutError(
+                endpoint_url="https://bedrock-runtime.ap-southeast-3.amazonaws.com"
+            )
+
+    timeout_client = TimeoutBedrockClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: timeout_client if service_name == "bedrock-runtime" else None,
+    )
+
+    async def fake_openai(clean_id, system_prompt, messages, temperature, max_tokens):
+        return f"fallback:{clean_id}"
+
+    monkeypatch.setattr(llm_router, "_call_openai", fake_openai)
+    monkeypatch.setattr(
+        llm_router,
+        "_get_model_status_map",
+        lambda candidates, db: _async_const({c: True for c in candidates}),
+    )
+
+    reply, used_model = await llm_router.generate_chat_completion(
+        model_id="bedrock/global.amazon.ergo-1.0",
+        fallback_model_id="openai/gpt-4o-mini",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Halo"}],
+        temperature=None,
+        db=db_session,
+    )
+
+    assert timeout_client.calls == 1
     assert reply == "fallback:gpt-4o-mini"
     assert used_model == "openai/gpt-4o-mini"

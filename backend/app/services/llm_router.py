@@ -5,6 +5,7 @@ import time
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from google import genai
 from google.genai import types
@@ -101,6 +102,12 @@ _BEDROCK_TRANSIENT_ERROR_CODES = frozenset(
     }
 )
 _BEDROCK_TRANSIENT_RETRY_DELAYS = (1.2, 2.5)
+# total_max_attempts=1 disables botocore retries (max_attempts=1 allows 1 retry).
+_BEDROCK_BOTO_CONFIG = Config(
+    connect_timeout=5,
+    read_timeout=18,
+    retries={"total_max_attempts": 1, "mode": "standard"},
+)
 
 
 def _call_bedrock_converse_once(
@@ -170,7 +177,11 @@ def _invoke_bedrock_converse(
     temperature: float | None,
     max_tokens: int,
 ) -> str:
-    client = boto3.client("bedrock-runtime", **settings.bedrock_client_kwargs())
+    client = boto3.client(
+        "bedrock-runtime",
+        **settings.bedrock_client_kwargs(),
+        config=_BEDROCK_BOTO_CONFIG,
+    )
     converse_messages = [
         {
             "role": "assistant" if m.get("role") == "assistant" else "user",
