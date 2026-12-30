@@ -1,26 +1,61 @@
 import { useMemo, useState } from "react";
-import { MessageSquare, RefreshCw, Search, UserPlus } from "lucide-react";
+import { MessageSquare, RefreshCw, Search, Trash2, UserPlus } from "lucide-react";
+import { api } from "../../lib/api";
 import type { WidgetLead } from "../../types/kaio";
 import { formatDateTime } from "../../utils/format";
 import { Tooltip } from "../Tooltip";
+import { DELETE_ICON_BTN_CLASS } from "../ui/ConfirmUnsavedModal";
+import { DeleteConfirmModal } from "../ui/DeleteConfirmModal";
 import { EmptyState } from "../ui/EmptyState";
+import { useToast } from "../ui/ToastProvider";
 import { LeadChatModal } from "./LeadChatModal";
 
 interface AgentLeadsTabProps {
+  agentId: string;
   leads: WidgetLead[];
   loading: boolean;
   error: string | null;
   onRefresh: () => void;
+  onLeadDeleted: (leadId: string) => void;
 }
 
 export function AgentLeadsTab({
+  agentId,
   leads,
   loading,
   error,
   onRefresh,
+  onLeadDeleted,
 }: AgentLeadsTabProps) {
+  const toast = useToast();
   const [query, setQuery] = useState("");
   const [selectedLead, setSelectedLead] = useState<WidgetLead | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<WidgetLead | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget || deleting) return;
+    const target = deleteTarget;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      await api.deleteAgentLead(agentId, target.id);
+      if (selectedLead?.id === target.id) {
+        setSelectedLead(null);
+      }
+      onLeadDeleted(target.id);
+      setDeleteTarget(null);
+      toast.success("Lead deleted", target.name);
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to delete lead.";
+      setDeleteError(msg);
+      toast.error("Failed to delete lead", msg);
+    } finally {
+      setDeleting(false);
+    }
+  }
 
   const filteredLeads = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -40,7 +75,7 @@ export function AgentLeadsTab({
         <div>
           <h2 className="text-sm font-semibold text-ink">Captured Leads</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Discovery requests submitted through this agent&apos;s public website widget.
+            Leads captured from website widget forms and connected chat channels.
           </p>
         </div>
 
@@ -105,7 +140,7 @@ export function AgentLeadsTab({
             description={
               query
                 ? "Try clearing your search filter."
-                : "Visitor discovery submissions from the embedded widget will appear here."
+                : "Leads from the website widget and connected chat channels will appear here."
             }
           />
         </div>
@@ -134,9 +169,28 @@ export function AgentLeadsTab({
                     </span>
                   </td>
                   <td className="px-4 py-3.5 align-top">
-                    <span className="font-mono text-xs text-slate-200 select-all">
-                      {lead.contact_info}
-                    </span>
+                    <div className="space-y-1">
+                      <span className="block font-mono text-xs text-slate-200 select-all">
+                        {lead.contact_info}
+                      </span>
+                      {lead.session_id?.startsWith("wa:") ? (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider text-emerald-300">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-emerald-400"
+                            aria-hidden="true"
+                          />
+                          WHATSAPP
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1.5 font-mono text-[10px] font-medium uppercase tracking-wider text-slate-400">
+                          <span
+                            className="h-1.5 w-1.5 rounded-full bg-primary"
+                            aria-hidden="true"
+                          />
+                          WEB WIDGET
+                        </span>
+                      )}
+                    </div>
                   </td>
                   <td className="px-4 py-3.5 align-top">
                     <span className="text-xs text-slate-300">
@@ -154,24 +208,42 @@ export function AgentLeadsTab({
                     </span>
                   </td>
                   <td className="px-4 py-3.5 text-right align-top">
-                    {lead.session_id ? (
-                      <Tooltip content="View chat" side="top">
+                    <div className="inline-flex items-center justify-end gap-1.5">
+                      {lead.session_id && (
+                        <Tooltip content="View chat" side="top">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedLead(lead)}
+                            aria-label={`View chat for ${lead.name}`}
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-white"
+                          >
+                            <MessageSquare
+                              className="h-3.5 w-3.5"
+                              strokeWidth={1.5}
+                              aria-hidden="true"
+                            />
+                          </button>
+                        </Tooltip>
+                      )}
+                      <Tooltip content="Delete lead" side="top">
                         <button
                           type="button"
-                          onClick={() => setSelectedLead(lead)}
-                          aria-label={`View chat for ${lead.name}`}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:text-white"
+                          onClick={() => {
+                            setDeleteError(null);
+                            setDeleteTarget(lead);
+                          }}
+                          disabled={deleting}
+                          aria-label={`Delete lead ${lead.name}`}
+                          className={`inline-flex h-8 w-8 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
                         >
-                          <MessageSquare
+                          <Trash2
                             className="h-3.5 w-3.5"
                             strokeWidth={1.5}
                             aria-hidden="true"
                           />
                         </button>
                       </Tooltip>
-                    ) : (
-                      <span className="font-mono text-xs text-slate-500">—</span>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -183,6 +255,23 @@ export function AgentLeadsTab({
       <LeadChatModal
         lead={selectedLead}
         onClose={() => setSelectedLead(null)}
+      />
+
+      <DeleteConfirmModal
+        open={deleteTarget !== null}
+        title="Delete lead"
+        targetName={deleteTarget?.name ?? ""}
+        description="This captured lead record will be permanently removed. The conversation transcript itself will remain untouched."
+        confirmLabel="Delete lead"
+        isDeleting={deleting}
+        error={deleteError}
+        onCancel={() => {
+          if (!deleting) {
+            setDeleteTarget(null);
+            setDeleteError(null);
+          }
+        }}
+        onConfirm={() => void handleConfirmDelete()}
       />
     </section>
   );

@@ -420,6 +420,8 @@ export const api = {
         allow_resolve_conversations: false,
         strict_rag_grounding: true,
         allow_silent_replies: false,
+        auto_capture_leads: false,
+        escalation_contact_url: null,
       },
       enabled_knowledge_ids: payload.enabled_knowledge_ids ?? [],
       enabled_skill_ids: payload.enabled_skill_ids ?? [],
@@ -1469,6 +1471,22 @@ export const api = {
     return structuredClone(
       mockWidgetLeads.filter((lead) => lead.agent_id === agentId)
     );
+  },
+
+  async deleteAgentLead(agentId: string, leadId: string): Promise<void> {
+    if (!USE_MOCKS) {
+      await requestJson<void>(`/api/agents/${agentId}/leads/${leadId}`, {
+        method: "DELETE",
+      });
+      return;
+    }
+    await wait(60);
+    const index = mockWidgetLeads.findIndex(
+      (lead) => lead.agent_id === agentId && lead.id === leadId
+    );
+    if (index !== -1) {
+      mockWidgetLeads.splice(index, 1);
+    }
   },
 
   async getWhatsAppChannel(): Promise<WhatsAppChannel> {

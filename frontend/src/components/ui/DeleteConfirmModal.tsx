@@ -1,4 +1,4 @@
-import { useEffect, useId } from "react";
+import { useEffect, useId, useState } from "react";
 import { Trash2, X } from "lucide-react";
 import { DELETE_ICON_BTN_CLASS } from "./ConfirmUnsavedModal";
 
@@ -8,6 +8,7 @@ export interface DeleteConfirmModalProps {
   targetName: string;
   description: string;
   confirmLabel?: string;
+  confirmKeyword?: string | false;
   busyLabel?: string;
   isDeleting?: boolean;
   error?: string | null;
@@ -21,6 +22,7 @@ export function DeleteConfirmModal({
   targetName,
   description,
   confirmLabel = title,
+  confirmKeyword = "confirm",
   busyLabel = "Deleting...",
   isDeleting = false,
   error = null,
@@ -28,6 +30,12 @@ export function DeleteConfirmModal({
   onConfirm,
 }: DeleteConfirmModalProps) {
   const titleId = useId();
+  const confirmInputId = useId();
+  const [typedValue, setTypedValue] = useState("");
+
+  useEffect(() => {
+    setTypedValue("");
+  }, [open, targetName]);
 
   useEffect(() => {
     if (!open) return;
@@ -41,6 +49,13 @@ export function DeleteConfirmModal({
   }, [open, isDeleting, onCancel]);
 
   if (!open) return null;
+
+  const normalizedKeyword =
+    typeof confirmKeyword === "string" ? confirmKeyword.trim() : "";
+  const requiresKeyword = normalizedKeyword.length > 0;
+  const isConfirmed =
+    !requiresKeyword ||
+    typedValue.trim().toLowerCase() === normalizedKeyword.toLowerCase();
 
   return (
     <div
@@ -88,6 +103,37 @@ export function DeleteConfirmModal({
             {description}
           </p>
 
+          {requiresKeyword && (
+            <div className="space-y-1.5">
+              <label
+                htmlFor={confirmInputId}
+                className="block text-xs text-ink-muted"
+              >
+                Type{" "}
+                <span className="font-mono text-ink">{normalizedKeyword}</span>{" "}
+                to proceed
+              </label>
+              <input
+                id={confirmInputId}
+                type="text"
+                autoComplete="off"
+                spellCheck={false}
+                autoFocus
+                disabled={isDeleting}
+                value={typedValue}
+                onChange={(event) => setTypedValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && isConfirmed && !isDeleting) {
+                    event.preventDefault();
+                    void onConfirm();
+                  }
+                }}
+                placeholder={normalizedKeyword}
+                className="h-9 w-full rounded-md border border-outline bg-surface px-3 font-mono text-xs text-ink placeholder-ink-muted focus:border-red-500/60 focus:outline-none disabled:opacity-60"
+              />
+            </div>
+          )}
+
           {error && (
             <p
               role="alert"
@@ -109,8 +155,8 @@ export function DeleteConfirmModal({
             <button
               type="button"
               onClick={() => void onConfirm()}
-              disabled={isDeleting}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium ${DELETE_ICON_BTN_CLASS}`}
+              disabled={isDeleting || !isConfirmed}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed ${DELETE_ICON_BTN_CLASS}`}
             >
               <Trash2
                 className="h-3.5 w-3.5"

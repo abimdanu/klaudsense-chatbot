@@ -135,6 +135,8 @@ export interface AgentBehaviorFlags {
   allow_resolve_conversations: boolean;
   strict_rag_grounding: boolean;
   allow_silent_replies: boolean;
+  auto_capture_leads?: boolean;
+  escalation_contact_url?: string | null;
 }
 
 export interface Agent {

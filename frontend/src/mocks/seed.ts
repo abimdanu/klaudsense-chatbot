@@ -154,6 +154,8 @@ export const SEED_AGENTS: Agent[] = [
       allow_resolve_conversations: true,
       strict_rag_grounding: true,
       allow_silent_replies: false,
+      auto_capture_leads: false,
+      escalation_contact_url: null,
     },
     enabled_knowledge_ids: [
       "ks_klaudsense_overview",
@@ -184,6 +186,8 @@ export const SEED_AGENTS: Agent[] = [
       allow_resolve_conversations: false,
       strict_rag_grounding: true,
       allow_silent_replies: false,
+      auto_capture_leads: false,
+      escalation_contact_url: null,
     },
     enabled_knowledge_ids: ["ks_klaudsense_overview", "ks_deployment_sla"],
     enabled_skill_ids: ["sk_objection_handling"],

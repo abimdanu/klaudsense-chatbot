@@ -206,7 +206,11 @@ export function AgentDetailPage() {
       savedAgent.behaviors.strict_rag_grounding !==
         draft.behaviors.strict_rag_grounding ||
       savedAgent.behaviors.allow_silent_replies !==
-        draft.behaviors.allow_silent_replies
+        draft.behaviors.allow_silent_replies ||
+      Boolean(savedAgent.behaviors.auto_capture_leads) !==
+        Boolean(draft.behaviors.auto_capture_leads) ||
+      (savedAgent.behaviors.escalation_contact_url ?? "").trim() !==
+        (draft.behaviors.escalation_contact_url ?? "").trim()
     );
   }, [savedAgent, draft]);
 
@@ -399,7 +403,12 @@ export function AgentDetailPage() {
             : null,
         personality_preset: draft.personality_preset,
         system_prompt: draft.system_prompt,
-        behaviors: draft.behaviors,
+        behaviors: {
+          ...draft.behaviors,
+          auto_capture_leads: Boolean(draft.behaviors.auto_capture_leads),
+          escalation_contact_url:
+            (draft.behaviors.escalation_contact_url ?? "").trim() || null,
+        },
       });
       setSavedAgent(updated);
       setDraft(updated);
@@ -948,10 +957,36 @@ export function AgentDetailPage() {
 
               {activeTab === "leads" && (
                 <AgentLeadsTab
+                  agentId={draft.id}
                   leads={leads}
                   loading={leadsLoading}
                   error={leadsError}
                   onRefresh={() => void refreshLeads()}
+                  onLeadDeleted={(leadId) => {
+                    setLeads((prev) => prev.filter((item) => item.id !== leadId));
+                    setSavedAgent((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            lead_count: Math.max(
+                              0,
+                              (prev.lead_count ?? leads.length) - 1
+                            ),
+                          }
+                        : prev
+                    );
+                    setDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            lead_count: Math.max(
+                              0,
+                              (prev.lead_count ?? leads.length) - 1
+                            ),
+                          }
+                        : prev
+                    );
+                  }}
                 />
               )}
 

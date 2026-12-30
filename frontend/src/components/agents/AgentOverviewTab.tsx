@@ -1,6 +1,7 @@
 import type { Agent, ModelConfig, TemperaturePreset } from "../../types/kaio";
 import { resolvePresetTemperature } from "../../utils/format";
 import { RichSelect, type RichSelectOption } from "../RichSelect";
+import { ModelProviderIcon } from "../ui/ModelProviderIcon";
 import { SegmentedControl, type SegmentedOption } from "../ui/SegmentedControl";
 import { ToggleSwitch } from "../ui/ToggleSwitch";
 
@@ -37,6 +38,13 @@ export function AgentOverviewTab({
       label: inactiveMatch?.display_name ?? modelId,
       sublabel: `${inactiveMatch?.model_id ?? modelId} · inactive`,
       group: (inactiveMatch?.vendor ?? inactiveMatch?.provider ?? "ASSIGNED").toUpperCase(),
+      icon: (
+        <ModelProviderIcon
+          vendor={inactiveMatch?.vendor ?? inactiveMatch?.provider}
+          modelId={inactiveMatch?.model_id ?? modelId}
+          size="sm"
+        />
+      ),
     };
   };
 
@@ -45,6 +53,13 @@ export function AgentOverviewTab({
     label: model.display_name,
     sublabel: `${model.model_id ?? model.id} · ${model.status}`,
     group: (model.vendor ?? model.provider).toUpperCase(),
+    icon: (
+      <ModelProviderIcon
+        vendor={model.vendor ?? model.provider}
+        modelId={model.model_id ?? model.id}
+        size="sm"
+      />
+    ),
   }));
 
   const selectedModel = models.find(
@@ -265,7 +280,7 @@ export function AgentOverviewTab({
         <div className="px-5 py-4">
           <h2 className="text-sm font-semibold text-ink">Behavior Controls</h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Runtime guardrails enforced during both widget and sandbox turns.
+            Runtime guardrails enforced across web widget, WhatsApp, and sandbox turns.
           </p>
         </div>
 
@@ -348,6 +363,65 @@ export function AgentOverviewTab({
               })
             }
           />
+        </div>
+
+        <div className="space-y-3 px-5 py-4">
+          <div className="flex items-center justify-between gap-4">
+            <div className="min-w-0">
+              <label
+                htmlFor="behavior-auto-capture-leads"
+                className="block text-[13px] font-medium text-ink"
+              >
+                Auto-capture leads from chat
+              </label>
+              <p className="mt-0.5 text-xs text-ink-muted">
+                Offer a team meeting or contact link on buying intent and automatically save confirmed leads to this agent.
+              </p>
+            </div>
+            <ToggleSwitch
+              id="behavior-auto-capture-leads"
+              label="Auto-capture leads from chat"
+              checked={Boolean(agent.behaviors.auto_capture_leads)}
+              onChange={(next) =>
+                onChange({
+                  behaviors: {
+                    ...agent.behaviors,
+                    auto_capture_leads: next,
+                  },
+                })
+              }
+            />
+          </div>
+
+          {Boolean(agent.behaviors.auto_capture_leads) && (
+            <div className="rounded-md border border-outline bg-surface p-3.5">
+              <label
+                htmlFor="behavior-escalation-url"
+                className="block text-xs font-medium text-ink"
+              >
+                Escalation contact URL (optional)
+              </label>
+              <input
+                id="behavior-escalation-url"
+                type="url"
+                value={agent.behaviors.escalation_contact_url ?? ""}
+                onChange={(event) => {
+                  const raw = event.target.value;
+                  onChange({
+                    behaviors: {
+                      ...agent.behaviors,
+                      escalation_contact_url: raw.trim() ? raw : null,
+                    },
+                  });
+                }}
+                placeholder="https://klaudsense.co.id/#contact"
+                className="mt-1.5 h-9 w-full rounded-md border border-outline bg-card px-3 font-mono text-xs text-ink placeholder-ink-muted transition-colors duration-100 focus:border-primary focus:outline-none"
+              />
+              <p className="mt-1.5 text-xs text-ink-muted">
+                Shared as an alternative link when visitors prefer reaching out directly.
+              </p>
+            </div>
+          )}
         </div>
       </section>
     </div>
