@@ -37,6 +37,16 @@ _UNCLOSED_LEAD_TAG_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _CLOSING_LEAD_TAG_RE = re.compile(r"</kaio_lead>", re.IGNORECASE)
+_VISITOR_TAG_RE = re.compile(
+    r"(?:```[a-zA-Z0-9_-]*\s*)?<kaio_visitor>\s*(.*?)\s*</kaio_visitor>(?:\s*```)?",
+    re.IGNORECASE | re.DOTALL,
+)
+_UNCLOSED_VISITOR_TAG_RE = re.compile(
+    r"(?:```[a-zA-Z0-9_-]*\s*)?<kaio_visitor>.*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_CLOSING_VISITOR_TAG_RE = re.compile(r"</kaio_visitor>", re.IGNORECASE)
+_VISITOR_ALNUM_RE = re.compile(r"[A-Za-z0-9\u00C0-\u024F]")
 _EXCESS_NEWLINES_RE = re.compile(r"\n{3,}")
 _GENERIC_LEAD_NAMES = frozenset(
     {"whatsapp visitor", "chat visitor", "visitor", "unknown", "n/a", "none", "-"}
@@ -82,6 +92,44 @@ def _clean_lead_value(value: object, max_length: int | None = None) -> str | Non
     if cleaned.lower() in _PLACEHOLDER_LEAD_VALUES:
         return None
     return cleaned
+
+
+def _sanitize_visitor_name(raw: object) -> str | None:
+    cleaned = _clean_lead_value(raw, 120)
+    if cleaned is None:
+        return None
+    if cleaned.lower() in _GENERIC_LEAD_NAMES:
+        return None
+    if len(_VISITOR_ALNUM_RE.findall(cleaned)) < 2:
+        return None
+    return cleaned
+
+
+def extract_visitor_payload(raw_reply: str) -> tuple[str, str | None]:
+    visitor_name: str | None = None
+
+    for match in _VISITOR_TAG_RE.finditer(raw_reply):
+        json_text = match.group(1).strip()
+        try:
+            parsed = json.loads(json_text)
+        except json.JSONDecodeError as exc:
+            logger.warning("Failed to parse <kaio_visitor> JSON payload: %s", exc)
+            continue
+        if isinstance(parsed, dict):
+            candidate = _sanitize_visitor_name(parsed.get("name"))
+            if candidate is not None:
+                visitor_name = candidate
+        else:
+            logger.warning(
+                "Ignoring non-object <kaio_visitor> payload: %r",
+                type(parsed).__name__,
+            )
+
+    cleaned = _VISITOR_TAG_RE.sub("", raw_reply)
+    cleaned = _UNCLOSED_VISITOR_TAG_RE.sub("", cleaned)
+    cleaned = _CLOSING_VISITOR_TAG_RE.sub("", cleaned)
+    cleaned = _EXCESS_NEWLINES_RE.sub("\n\n", cleaned).strip()
+    return cleaned, visitor_name
 
 
 def extract_lead_payload(raw_reply: str) -> tuple[str, dict[str, Any] | None]:
@@ -244,6 +292,14 @@ def build_agent_system_prompt(
         )
         sections.append("\n".join(lead_lines))
 
+    if sections:
+        sections.append(
+            "## Visitor Name Extraction\n"
+            '- Whenever the visitor explicitly states or corrects their own name (e.g., "saya Muhammad", "I\'m Yunus"), append a single hidden tag at the very end of your reply: '
+            '<kaio_visitor>{"name":""}</kaio_visitor>\n'
+            "- Never mention or explain the <kaio_visitor> tag. Omit it if no name was stated in this turn or if the same name was already captured."
+        )
+
     return "\n\n".join(sections)
 
 
@@ -349,7 +405,8 @@ async def execute_agent_chat(
             detail=str(exc),
         ) from exc
 
-    reply, lead_payload = extract_lead_payload(raw_reply)
+    stripped_reply, extracted_visitor_name = extract_visitor_payload(raw_reply)
+    reply, lead_payload = extract_lead_payload(stripped_reply)
     latency_ms = max(1, int((time.perf_counter() - started) * 1000))
     assistant_created_at = max(
         datetime.now(timezone.utc),
@@ -357,6 +414,7 @@ async def execute_agent_chat(
     )
 
     if not is_sandbox:
+        sanitized_push_name = _sanitize_visitor_name(sender_name)
         if conversation is None:
             conversation = ConversationORM(
                 id=f"conv_{uuid4().hex[:10]}",
@@ -365,6 +423,7 @@ async def execute_agent_chat(
                 agent_id=agent.id,
                 agent_name=agent.name,
                 channel=channel,
+                visitor_name=extracted_visitor_name or sanitized_push_name,
                 status="open",
                 last_message_preview=reply[:240],
                 last_message_at=assistant_created_at,
@@ -374,6 +433,10 @@ async def execute_agent_chat(
             db.add(conversation)
             await db.flush()
         else:
+            if extracted_visitor_name:
+                conversation.visitor_name = extracted_visitor_name
+            elif not conversation.visitor_name and sanitized_push_name:
+                conversation.visitor_name = sanitized_push_name
             conversation.last_message_preview = reply[:240]
             conversation.last_message_at = assistant_created_at
             conversation.updated_at = assistant_created_at

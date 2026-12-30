@@ -53,6 +53,7 @@ async def list_conversations(
             last_message_preview=conv.last_message_preview,
             message_count=int(msg_count or 0),
             lead_name=lead_name,
+            visitor_name=conv.visitor_name,
             updated_at=conv.updated_at,
             created_at=conv.created_at,
         )

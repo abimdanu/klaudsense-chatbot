@@ -27,7 +27,12 @@ from app.routers.webhooks_waha import (
 )
 from app.schemas import AgentBehaviorFlags
 from app.services.auth_service import hash_password
-from app.services.chat_service import execute_agent_chat, extract_lead_payload
+from app.services.chat_service import (
+    _sanitize_visitor_name,
+    execute_agent_chat,
+    extract_lead_payload,
+    extract_visitor_payload,
+)
 from app.services.waha_client import waha_client
 
 
@@ -768,3 +773,182 @@ async def test_web_widget_requires_real_contact_before_persisting_lead(
     assert leads_after_contact[0].name == "Budi"
     assert leads_after_contact[0].contact_info == "budi@ptmaju.co.id"
     assert leads_after_contact[0].company == "PT Maju"
+
+
+def test_extract_visitor_payload_and_sanitizer() -> None:
+    assert _sanitize_visitor_name("Muhammad") == "Muhammad"
+    assert _sanitize_visitor_name("  Pak Budi  ") == "Pak Budi"
+    assert _sanitize_visitor_name("doglover12") == "doglover12"
+    assert _sanitize_visitor_name("René") == "René"
+
+    for invalid in ["", "   ", "~", ".", "😊", "😊~", "a", "unknown", "Chat Visitor", "WhatsApp Visitor", "n/a", None]:
+        assert _sanitize_visitor_name(invalid) is None
+
+    raw = (
+        "Halo Pak Budi, ada yang bisa saya bantu?\n\n"
+        "```xml\n"
+        '<KAIO_VISITOR>{"name":"Pak Budi"}</KAIO_VISITOR>\n'
+        "```"
+    )
+    cleaned, name = extract_visitor_payload(raw)
+    assert cleaned == "Halo Pak Budi, ada yang bisa saya bantu?"
+    assert name == "Pak Budi"
+    assert "kaio_visitor" not in cleaned.lower()
+
+    unclosed, unclosed_name = extract_visitor_payload('Hai!\n<kaio_visitor>{"name":"Yunus"')
+    assert unclosed == "Hai!"
+    assert unclosed_name is None
+
+    malformed, malformed_name = extract_visitor_payload('Hai!</kaio_visitor><kaio_visitor>{bad}</kaio_visitor>')
+    assert malformed == "Hai!"
+    assert malformed_name is None
+
+    combined = (
+        "Siap dicatat.\n"
+        '<kaio_visitor>{"name":"Muhammad"}</kaio_visitor>\n'
+        '<kaio_lead>{"name":"Muhammad","contact_info":"m@co.id","notes":"Demo"}</kaio_lead>'
+    )
+    after_visitor, v_name = extract_visitor_payload(combined)
+    after_lead, lead_data = extract_lead_payload(after_visitor)
+    assert after_lead == "Siap dicatat."
+    assert v_name == "Muhammad"
+    assert lead_data == {"name": "Muhammad", "contact_info": "m@co.id", "notes": "Demo"}
+
+
+@pytest.mark.asyncio
+async def test_conversation_visitor_name_pushname_and_explicit_overwrite(
+    anon_client: httpx.AsyncClient,
+    db_session: AsyncSession,
+) -> None:
+    ws, user = await _create_workspace_and_user(db_session, slug_prefix="vis-name")
+    agent = AgentORM(
+        id=f"agt_vis_{uuid4().hex[:8]}",
+        workspace_id=ws.id,
+        name="Visitor Name Agent",
+        description="Advisor",
+        default_model_id="bedrock/global.amazon.nova-2-lite-v1:0",
+        system_prompt="Help visitors.",
+        behaviors={
+            "allow_resolve_conversations": False,
+            "strict_rag_grounding": True,
+            "allow_silent_replies": False,
+            "auto_capture_leads": False,
+        },
+    )
+    db_session.add(agent)
+    await db_session.commit()
+
+    async def _fake_retrieve(**_kwargs):
+        return []
+
+    captured_prompts: list[str] = []
+    replies = [
+        "Halo! Ada yang bisa dibantu?",
+        'Halo Pak Budi!\n<kaio_visitor>{"name":"Pak Budi"}</kaio_visitor>',
+        "Baik Pak Budi, lanjut ya.",
+        "Halo! Siapa nama Anda?",
+        'Senang bertemu, Yunus!\n<kaio_visitor>{"name":"Yunus"}</kaio_visitor>',
+    ]
+
+    async def _fake_completion(**kwargs):
+        captured_prompts.append(kwargs["system_prompt"])
+        return replies.pop(0), "bedrock/global.amazon.nova-2-lite-v1:0"
+
+    wa_session = f"wa:vis_{uuid4().hex[:8]}@c.us"
+    wa_sym_session = f"wa:sym_{uuid4().hex[:8]}@c.us"
+    web_session = f"web:vis_{uuid4().hex[:8]}"
+
+    # WA pushName initializes visitor_name when usable.
+    await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=wa_session,
+        message="halo",
+        is_sandbox=False,
+        channel="whatsapp",
+        sender_name="doglover12",
+        sender_contact="+628111111111",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_visitor>" in captured_prompts[0]
+
+    # Explicit <kaio_visitor> overwrites pushName and strips the tag from reply.
+    r2 = await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=wa_session,
+        message="nama saya Pak Budi",
+        is_sandbox=False,
+        channel="whatsapp",
+        sender_name="doglover12",
+        sender_contact="+628111111111",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_visitor>" not in r2.reply
+
+    # Subsequent turn with symbol-only pushName and no tag keeps "Pak Budi".
+    await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=wa_session,
+        message="mau tanya cloud",
+        is_sandbox=False,
+        channel="whatsapp",
+        sender_name="😊~",
+        sender_contact="+628111111111",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+
+    # New WA chat with symbol-only pushName leaves visitor_name as None.
+    await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=wa_sym_session,
+        message="halo",
+        is_sandbox=False,
+        channel="whatsapp",
+        sender_name="😊~",
+        sender_contact="+628222222222",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+
+    # Web Widget captures explicit visitor_name even when auto_capture_leads is False.
+    r5 = await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=web_session,
+        message="I'm Yunus",
+        is_sandbox=False,
+        channel="web_widget",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_visitor>" not in r5.reply
+
+    login_res = await anon_client.post(
+        "/api/auth/login",
+        json={"email": user.email, "password": "SecurePass123!"},
+    )
+    assert login_res.status_code == 200
+
+    convs_res = await anon_client.get("/api/conversations")
+    assert convs_res.status_code == 200
+    by_session = {c["session_id"]: c for c in convs_res.json()}
+    assert by_session[wa_session]["visitor_name"] == "Pak Budi"
+    assert by_session[wa_sym_session]["visitor_name"] is None
+    assert by_session[web_session]["visitor_name"] == "Yunus"
+
+    leads = list(
+        (
+            await db_session.execute(
+                select(WidgetLeadORM).where(WidgetLeadORM.agent_id == agent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert leads == []

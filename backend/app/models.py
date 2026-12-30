@@ -546,6 +546,7 @@ class ConversationORM(Base):
     )
     agent_name: Mapped[str] = mapped_column(String(255), nullable=False)
     channel: Mapped[str] = mapped_column(String(32), nullable=False, default="web_widget")
+    visitor_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
     status: Mapped[str] = mapped_column(
         String(32),
         nullable=False,
