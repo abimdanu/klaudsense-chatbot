@@ -91,6 +91,16 @@ def _provider_has_credentials(provider: str) -> bool:
 
 
 _BEDROCK_EMPTY_RETRY_DELAY_SECONDS = 0.5
+_BEDROCK_TRANSIENT_ERROR_CODES = frozenset(
+    {
+        "ThrottlingException",
+        "TooManyRequestsException",
+        "ServiceUnavailableException",
+        "InternalServerException",
+        "ModelNotReadyException",
+    }
+)
+_BEDROCK_TRANSIENT_RETRY_DELAYS = (1.2, 2.5)
 
 
 def _call_bedrock_converse_once(
@@ -98,48 +108,59 @@ def _call_bedrock_converse_once(
     request_kwargs: dict[str, Any],
     clean_model_id: str,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    inference_config = request_kwargs.get("inferenceConfig", {})
-    try:
-        return client.converse(**request_kwargs), request_kwargs
-    except ClientError as exc:
-        err = exc.response.get("Error", {})
-        code = err.get("Code", "ClientError")
-        msg = err.get("Message", str(exc))
-        if (
-            code == "ValidationException"
-            and "temperature" in msg.lower()
-            and "temperature" in inference_config
-        ):
-            logger.warning(
-                "Bedrock model '%s' rejected 'temperature'; retrying without temperature.",
-                clean_model_id,
-            )
-            retry_kwargs = {
-                **request_kwargs,
-                "inferenceConfig": {
-                    k: v for k, v in inference_config.items() if k != "temperature"
-                },
-            }
-            try:
-                return client.converse(**retry_kwargs), retry_kwargs
-            except ClientError as retry_exc:
-                retry_err = retry_exc.response.get("Error", {})
-                retry_code = retry_err.get("Code", "ClientError")
-                retry_msg = retry_err.get("Message", str(retry_exc))
-                raise LLMProviderError(
-                    f"Bedrock error ({retry_code}) for '{clean_model_id}' in {settings.aws_region}: {retry_msg}"
-                ) from retry_exc
-            except BotoCoreError as retry_exc:
-                raise LLMProviderError(
-                    f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {retry_exc}"
-                ) from retry_exc
-        raise LLMProviderError(
-            f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
-        ) from exc
-    except BotoCoreError as exc:
-        raise LLMProviderError(
-            f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {exc}"
-        ) from exc
+    active_kwargs = request_kwargs
+    transient_attempt = 0
+    temp_retried = False
+
+    while True:
+        inference_config = active_kwargs.get("inferenceConfig", {})
+        try:
+            return client.converse(**active_kwargs), active_kwargs
+        except ClientError as exc:
+            err = exc.response.get("Error", {})
+            code = err.get("Code", "ClientError")
+            msg = err.get("Message", str(exc))
+            if (
+                not temp_retried
+                and code == "ValidationException"
+                and "temperature" in msg.lower()
+                and "temperature" in inference_config
+            ):
+                logger.warning(
+                    "Bedrock model '%s' rejected 'temperature'; retrying without temperature.",
+                    clean_model_id,
+                )
+                active_kwargs = {
+                    **active_kwargs,
+                    "inferenceConfig": {
+                        k: v for k, v in inference_config.items() if k != "temperature"
+                    },
+                }
+                temp_retried = True
+                continue
+            if (
+                code in _BEDROCK_TRANSIENT_ERROR_CODES
+                and transient_attempt < len(_BEDROCK_TRANSIENT_RETRY_DELAYS)
+            ):
+                delay = _BEDROCK_TRANSIENT_RETRY_DELAYS[transient_attempt]
+                transient_attempt += 1
+                logger.warning(
+                    "Bedrock transient error (%s) for '%s'; retry %d/%d in %.1fs.",
+                    code,
+                    clean_model_id,
+                    transient_attempt,
+                    len(_BEDROCK_TRANSIENT_RETRY_DELAYS),
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+            raise LLMProviderError(
+                f"Bedrock error ({code}) for '{clean_model_id}' in {settings.aws_region}: {msg}"
+            ) from exc
+        except BotoCoreError as exc:
+            raise LLMProviderError(
+                f"Bedrock SDK error for '{clean_model_id}' in {settings.aws_region}: {exc}"
+            ) from exc
 
 
 def _invoke_bedrock_converse(
@@ -201,6 +222,18 @@ def _invoke_bedrock_converse(
             block_keys,
         )
         if attempt == 1:
+            if last_stop_reason == "max_tokens":
+                current_inf_cfg = active_kwargs.get("inferenceConfig", {})
+                current_max = int(current_inf_cfg.get("maxTokens", max_tokens))
+                bumped_max = min(current_max * 2, 8192)
+                if bumped_max > current_max:
+                    active_kwargs = {
+                        **active_kwargs,
+                        "inferenceConfig": {
+                            **current_inf_cfg,
+                            "maxTokens": bumped_max,
+                        },
+                    }
             time.sleep(_BEDROCK_EMPTY_RETRY_DELAY_SECONDS)
 
     raise LLMProviderError(
@@ -214,7 +247,7 @@ async def _call_bedrock(
     system_prompt: str,
     messages: list[dict[str, str]],
     temperature: float | None,
-    max_tokens: int = 2048,
+    max_tokens: int = 4096,
 ) -> str:
     clean_model_id = model_id.removeprefix("bedrock/")
     return await asyncio.to_thread(
@@ -434,7 +467,7 @@ async def generate_chat_completion(
     system_prompt: str,
     messages: list[dict[str, str]],
     temperature: float | None,
-    max_tokens: int = 2048,
+    max_tokens: int = 4096,
     db: AsyncSession | None = None,
 ) -> tuple[str, str]:
     candidates: list[str] = [model_id]

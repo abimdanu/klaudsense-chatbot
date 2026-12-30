@@ -103,7 +103,7 @@ async def test_call_bedrock_formats_converse_payload_and_strips_prefix(
     ]
     assert captured_converse_kwargs["inferenceConfig"] == {
         "temperature": 0.2,
-        "maxTokens": 2048,
+        "maxTokens": 4096,
     }
 
     captured_converse_kwargs.clear()
@@ -739,7 +739,7 @@ async def test_bedrock_omits_temperature_when_none_or_unsupported_and_retries_on
         temperature=None,
     )
     assert reply_none == "Ergo response OK"
-    assert converse_calls[-1]["inferenceConfig"] == {"maxTokens": 2048}
+    assert converse_calls[-1]["inferenceConfig"] == {"maxTokens": 4096}
 
     # Register Ergo model (defaults supports_temperature=False) and verify routing omits temperature
     ergo_model_id = f"global.amazon.ergo-{uuid4().hex[:6]}"
@@ -788,7 +788,7 @@ async def test_bedrock_omits_temperature_when_none_or_unsupported_and_retries_on
         )
         assert routed_reply == "Ergo response OK"
         assert used_model == created_model_id
-        assert converse_calls[-1]["inferenceConfig"] == {"maxTokens": 2048}
+        assert converse_calls[-1]["inferenceConfig"] == {"maxTokens": 4096}
     finally:
         if created_agent_id:
             await client.delete(f"/api/agents/{created_agent_id}")
@@ -812,8 +812,8 @@ async def test_bedrock_omits_temperature_when_none_or_unsupported_and_retries_on
     )
     assert retry_reply == "Ergo response OK"
     assert len(converse_calls) == 2
-    assert converse_calls[0]["inferenceConfig"] == {"temperature": 0.5, "maxTokens": 2048}
-    assert converse_calls[1]["inferenceConfig"] == {"maxTokens": 2048}
+    assert converse_calls[0]["inferenceConfig"] == {"temperature": 0.5, "maxTokens": 4096}
+    assert converse_calls[1]["inferenceConfig"] == {"maxTokens": 4096}
 
     # Non-temperature ValidationException still raises without retrying
     class OtherValidationClient:
@@ -975,5 +975,202 @@ async def test_bedrock_persistent_empty_completion_logs_and_triggers_fallback(
         db=db_session,
     )
     assert empty_client.calls == 2
+    assert reply == "fallback:gpt-4o-mini"
+    assert used_model == "openai/gpt-4o-mini"
+
+
+@pytest.mark.asyncio
+async def test_bedrock_max_tokens_empty_completion_doubles_budget_up_to_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+    monkeypatch.setattr(llm_router.time, "sleep", lambda _s: None)
+
+    seen_max_tokens: list[int] = []
+
+    class ReasoningClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **kwargs):
+            self.calls += 1
+            seen_max_tokens.append(kwargs["inferenceConfig"]["maxTokens"])
+            if self.calls == 1:
+                return {
+                    "stopReason": "max_tokens",
+                    "usage": {"inputTokens": 120, "outputTokens": 4096},
+                    "output": {
+                        "message": {
+                            "role": "assistant",
+                            "content": [
+                                {"reasoningContent": {"reasoningText": {"text": "thinking..."}}}
+                            ],
+                        }
+                    },
+                }
+            return {
+                "stopReason": "end_turn",
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"text": "Finished after bumping maxTokens"}],
+                    }
+                },
+            }
+
+    reasoning_client = ReasoningClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: reasoning_client if service_name == "bedrock-runtime" else None,
+    )
+
+    reply = await llm_router._call_bedrock(
+        model_id="bedrock/global.amazon.ergo-1.0",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Explain deeply"}],
+        temperature=None,
+    )
+    assert reply == "Finished after bumping maxTokens"
+    assert seen_max_tokens == [4096, 8192]
+
+    # When starting above half the cap, doubling is capped at 8192
+    seen_max_tokens.clear()
+    reasoning_client.calls = 0
+    reply_capped = await llm_router._call_bedrock(
+        model_id="bedrock/global.amazon.ergo-1.0",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Explain deeply"}],
+        temperature=None,
+        max_tokens=6000,
+    )
+    assert reply_capped == "Finished after bumping maxTokens"
+    assert seen_max_tokens == [6000, 8192]
+
+
+def test_bedrock_throttling_retries_twice_and_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+    monkeypatch.setattr(llm_router, "_BEDROCK_TRANSIENT_RETRY_DELAYS", (0.0, 0.0))
+
+    sleeps: list[float] = []
+    monkeypatch.setattr(llm_router.time, "sleep", lambda s: sleeps.append(s))
+
+    class ThrottledThenOkClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **_kwargs):
+            self.calls += 1
+            if self.calls <= 2:
+                raise ClientError(
+                    {
+                        "Error": {
+                            "Code": "ThrottlingException",
+                            "Message": "Too many requests, please wait before trying again.",
+                        }
+                    },
+                    "Converse",
+                )
+            return {
+                "stopReason": "end_turn",
+                "output": {
+                    "message": {
+                        "role": "assistant",
+                        "content": [{"text": "Recovered after throttling"}],
+                    }
+                },
+            }
+
+    fake_client = ThrottledThenOkClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: fake_client if service_name == "bedrock-runtime" else None,
+    )
+
+    with caplog.at_level("WARNING", logger=llm_router.__name__):
+        reply = llm_router._invoke_bedrock_converse(
+            clean_model_id="global.amazon.ergo-1.0",
+            system_prompt="",
+            messages=[{"role": "user", "content": "Halo"}],
+            temperature=None,
+            max_tokens=4096,
+        )
+
+    assert reply == "Recovered after throttling"
+    assert fake_client.calls == 3
+    assert sleeps == [0.0, 0.0]
+    assert sum("ThrottlingException" in rec.message for rec in caplog.records) == 2
+
+
+@pytest.mark.asyncio
+async def test_bedrock_persistent_throttling_raises_and_triggers_fallback(
+    db_session: AsyncSession,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings, "aws_access_key_id", "AKIA_TEST_KEY")
+    monkeypatch.setattr(settings, "aws_secret_access_key", "SECRET_TEST_KEY")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-live-test-key")
+    monkeypatch.setattr(llm_router, "_BEDROCK_TRANSIENT_RETRY_DELAYS", (0.0, 0.0))
+    monkeypatch.setattr(llm_router.time, "sleep", lambda _s: None)
+
+    class AlwaysThrottledClient:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def converse(self, **_kwargs):
+            self.calls += 1
+            raise ClientError(
+                {
+                    "Error": {
+                        "Code": "ThrottlingException",
+                        "Message": "Too many requests, please wait before trying again.",
+                    }
+                },
+                "Converse",
+            )
+
+    fake_client = AlwaysThrottledClient()
+    monkeypatch.setattr(
+        llm_router.boto3,
+        "client",
+        lambda service_name, **_kwargs: fake_client if service_name == "bedrock-runtime" else None,
+    )
+
+    with pytest.raises(llm_router.LLMProviderError, match="ThrottlingException"):
+        llm_router._invoke_bedrock_converse(
+            clean_model_id="global.amazon.ergo-1.0",
+            system_prompt="",
+            messages=[{"role": "user", "content": "Halo"}],
+            temperature=None,
+            max_tokens=4096,
+        )
+    assert fake_client.calls == 3
+
+    async def fake_openai(clean_id, system_prompt, messages, temperature, max_tokens):
+        return f"fallback:{clean_id}"
+
+    monkeypatch.setattr(llm_router, "_call_openai", fake_openai)
+    monkeypatch.setattr(
+        llm_router,
+        "_get_model_status_map",
+        lambda candidates, db: _async_const({c: True for c in candidates}),
+    )
+
+    fake_client.calls = 0
+    reply, used_model = await llm_router.generate_chat_completion(
+        model_id="bedrock/global.amazon.ergo-1.0",
+        fallback_model_id="openai/gpt-4o-mini",
+        system_prompt="",
+        messages=[{"role": "user", "content": "Halo"}],
+        temperature=None,
+        db=db_session,
+    )
+    assert fake_client.calls == 3
     assert reply == "fallback:gpt-4o-mini"
     assert used_model == "openai/gpt-4o-mini"

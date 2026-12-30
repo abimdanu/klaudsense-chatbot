@@ -68,6 +68,9 @@ class Settings(BaseSettings):
     whatsapp_unsupported_media_reply: str = (
         "Maaf, saat ini aku baru bisa membaca pesan teks ya. Boleh ketik pertanyaannya?"
     )
+    whatsapp_error_fallback_reply: str = (
+        "Maaf, sistem sedang sibuk sebentar. Boleh kirim ulang pesannya?"
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -767,7 +767,7 @@ async def test_waha_presence_failures_still_send_reply(
 
 
 @pytest.mark.asyncio
-async def test_waha_chat_failure_stops_typing_and_skips_send_text(
+async def test_waha_chat_failure_stops_typing_and_sends_error_fallback(
     anon_client: httpx.AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
@@ -798,6 +798,7 @@ async def test_waha_chat_failure_stops_typing_and_skips_send_text(
     bg_engine = _patch_bg_session_factory(monkeypatch)
     typing_started_event = asyncio.Event()
     events: list[str] = []
+    sent_texts: list[str] = []
 
     async def _fake_seen(_sess: str, _chat_id: str) -> None:
         events.append("send_seen")
@@ -809,9 +810,10 @@ async def test_waha_chat_failure_stops_typing_and_skips_send_text(
     async def _fake_stop_typing(_sess: str, _chat_id: str) -> None:
         events.append("stop_typing")
 
-    async def _fake_send_text(_sess: str, _chat_id: str, _text: str):
+    async def _fake_send_text(_sess: str, _chat_id: str, text: str):
         events.append("send_text")
-        return {"id": "unexpected"}
+        sent_texts.append(text)
+        return {"id": "fallback_sent"}
 
     async def _failing_execute(**_kwargs):
         await typing_started_event.wait()
@@ -844,6 +846,7 @@ async def test_waha_chat_failure_stops_typing_and_skips_send_text(
         )
         assert res.status_code == 200
         assert res.json()["status"] == "accepted"
-        assert events == ["send_seen", "start_typing", "stop_typing"]
+        assert events == ["send_seen", "start_typing", "stop_typing", "send_text"]
+        assert sent_texts == [settings.whatsapp_error_fallback_reply]
     finally:
         await bg_engine.dispose()
