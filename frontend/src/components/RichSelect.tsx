@@ -13,6 +13,7 @@ export interface RichSelectOption<T extends string = string> {
   group?: string;
   disabled?: boolean;
   badges?: RichSelectOptionBadge[];
+  icon?: React.ReactNode;
 }
 
 export interface RichSelectProps<T extends string = string> {
@@ -246,11 +247,14 @@ export function RichSelect<T extends string = string>({
         className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-950/80 px-3.5 py-2.5 text-left text-sm text-slate-100 transition-colors hover:border-slate-700 focus:border-blue-500 focus:outline-none disabled:cursor-not-allowed disabled:opacity-55"
       >
         <span
-          className={`min-w-0 truncate ${
+          className={`flex min-w-0 items-center gap-2 ${
             selectedOption ? "text-slate-100" : "text-slate-400"
           }`}
         >
-          {selectedOption ? selectedOption.label : placeholder}
+          {selectedOption?.icon}
+          <span className="min-w-0 truncate">
+            {selectedOption ? selectedOption.label : placeholder}
+          </span>
         </span>
         <ChevronsUpDown
           className="h-4 w-4 shrink-0 text-slate-400"
@@ -348,29 +352,32 @@ export function RichSelect<T extends string = string>({
                                 : "cursor-pointer hover:bg-slate-800/60"
                         }`}
                       >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-sm font-medium text-slate-100">
-                              {option.label}
-                            </span>
-                            {option.badges?.map((badge) => (
-                              <span
-                                key={badge.label}
-                                className={`font-mono text-[10px] font-medium uppercase tracking-wider ${
-                                  badge.tone === "accent"
-                                    ? "text-blue-400"
-                                    : "text-slate-400"
-                                }`}
-                              >
-                                {badge.label}
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          {option.icon}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="truncate text-sm font-medium text-slate-100">
+                                {option.label}
                               </span>
-                            ))}
-                          </div>
-                          {option.sublabel && (
-                            <div className="mt-0.5 truncate font-mono text-xs text-slate-400">
-                              {option.sublabel}
+                              {option.badges?.map((badge) => (
+                                <span
+                                  key={badge.label}
+                                  className={`font-mono text-[10px] font-medium uppercase tracking-wider ${
+                                    badge.tone === "accent"
+                                      ? "text-blue-400"
+                                      : "text-slate-400"
+                                  }`}
+                                >
+                                  {badge.label}
+                                </span>
+                              ))}
                             </div>
-                          )}
+                            {option.sublabel && (
+                              <div className="mt-0.5 truncate font-mono text-xs text-slate-400">
+                                {option.sublabel}
+                              </div>
+                            )}
+                          </div>
                         </div>
 
                         {isSelected && (

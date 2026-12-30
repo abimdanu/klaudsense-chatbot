@@ -4,6 +4,7 @@ import { RichSelect, type RichSelectOption } from "../components/RichSelect";
 import { Tooltip } from "../components/Tooltip";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
+import { ModelProviderIcon } from "../components/ui/ModelProviderIcon";
 import { ToggleSwitch } from "../components/ui/ToggleSwitch";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
@@ -22,13 +23,17 @@ const PROVIDER_LABELS: Record<ModelProvider, string> = {
 const BASE_VENDOR_OPTIONS: RichSelectOption[] = [
   { value: "Amazon", label: "Amazon", sublabel: "AWS Bedrock runtime" },
   { value: "Anthropic", label: "Anthropic", sublabel: "AWS Bedrock Claude" },
+  { value: "OpenAI", label: "OpenAI", sublabel: "OpenAI / Bedrock GPT" },
   { value: "Qwen", label: "Qwen", sublabel: "AWS Bedrock Qwen" },
   { value: "DeepSeek", label: "DeepSeek", sublabel: "AWS Bedrock DeepSeek" },
   { value: "Meta", label: "Meta", sublabel: "AWS Bedrock Llama" },
   { value: "Mistral", label: "Mistral", sublabel: "AWS Bedrock Mistral" },
+  { value: "Z.AI", label: "Z.AI", sublabel: "AWS Bedrock GLM" },
+  { value: "MiniMax", label: "MiniMax", sublabel: "AWS Bedrock MiniMax" },
+  { value: "Moonshot AI", label: "Moonshot AI", sublabel: "AWS Bedrock Kimi" },
+  { value: "xAI", label: "xAI", sublabel: "AWS Bedrock Grok" },
   { value: "Cohere", label: "Cohere", sublabel: "AWS Bedrock Cohere" },
   { value: "Google", label: "Google", sublabel: "Google Gemini API" },
-  { value: "OpenAI", label: "OpenAI", sublabel: "OpenAI API" },
   { value: "Custom", label: "Custom", sublabel: "Custom Bedrock profile ID" },
 ];
 
@@ -123,6 +128,13 @@ export function ModelsPage() {
         value: item.model_id,
         label: item.display_name,
         sublabel: `${item.provider} · ${item.model_id}`,
+        icon: (
+          <ModelProviderIcon
+            vendor={item.provider}
+            modelId={item.model_id}
+            size="sm"
+          />
+        ),
         group:
           item.routing_type === "inference_profile"
             ? "INFERENCE PROFILES"
@@ -141,22 +153,51 @@ export function ModelsPage() {
   );
 
   const vendorOptions = useMemo<RichSelectOption[]>(() => {
-    if (
-      BASE_VENDOR_OPTIONS.some(
-        (opt) => opt.value.toLowerCase() === vendorInput.toLowerCase()
-      )
-    ) {
-      return BASE_VENDOR_OPTIONS;
+    const merged: RichSelectOption[] = [];
+    const seen = new Set<string>();
+
+    const addOption = (opt: RichSelectOption) => {
+      const key = opt.value.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      merged.push({
+        ...opt,
+        icon: <ModelProviderIcon vendor={opt.value} size="sm" />,
+      });
+    };
+
+    for (const opt of BASE_VENDOR_OPTIONS) {
+      addOption(opt);
     }
-    return [
-      {
-        value: vendorInput,
-        label: vendorInput,
+    for (const item of discoveredModels) {
+      const providerName = item.provider.trim();
+      if (providerName) {
+        addOption({
+          value: providerName,
+          label: providerName,
+          sublabel: "AWS Bedrock provider",
+        });
+      }
+    }
+    for (const model of models) {
+      const providerName = (model.vendor ?? "").trim();
+      if (providerName) {
+        addOption({
+          value: providerName,
+          label: providerName,
+          sublabel: "AWS Bedrock provider",
+        });
+      }
+    }
+    if (vendorInput.trim()) {
+      addOption({
+        value: vendorInput.trim(),
+        label: vendorInput.trim(),
         sublabel: "AWS Bedrock provider",
-      },
-      ...BASE_VENDOR_OPTIONS,
-    ];
-  }, [vendorInput]);
+      });
+    }
+    return merged;
+  }, [vendorInput, discoveredModels, models]);
 
   function openCreateModal() {
     setEditingModel(null);
@@ -372,12 +413,21 @@ export function ModelsPage() {
                       className="transition-colors duration-100 hover:bg-elevated"
                     >
                       <td className="px-5 py-4">
-                        <p className="text-[13px] font-medium text-ink">
-                          {model.display_name}
-                        </p>
-                        <p className="mt-0.5 font-mono text-[11px] text-slate-400">
-                          {displayModelId}
-                        </p>
+                        <div className="flex items-center gap-3">
+                          <ModelProviderIcon
+                            vendor={model.vendor ?? model.provider}
+                            modelId={displayModelId}
+                            size="md"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-[13px] font-medium text-ink">
+                              {model.display_name}
+                            </p>
+                            <p className="mt-0.5 font-mono text-[11px] text-slate-400">
+                              {displayModelId}
+                            </p>
+                          </div>
+                        </div>
                       </td>
 
                       <td className="px-4 py-4">
