@@ -48,6 +48,7 @@ _PLACEHOLDER_LEAD_VALUES = frozenset(
         "tidak diketahui",
         "tidak diberikan",
         "belum ada",
+        "via chat session",
         "unknown",
         "not provided",
         "not specified",
@@ -133,14 +134,11 @@ async def _upsert_widget_lead(
 
     default_name = "WhatsApp Visitor" if channel == "whatsapp" else "Chat Visitor"
     resolved_sender_name = _clean_lead_field(sender_name, 120)
-    resolved_sender_contact = _clean_lead_field(sender_contact, 160)
+    resolved_sender_contact = _clean_lead_value(sender_contact, 160)
 
     contact_info = extracted_contact or resolved_sender_contact or ""
     if not contact_info:
-        if extracted_name or extracted_notes:
-            contact_info = "Via chat session"
-        else:
-            return
+        return
 
     name = extracted_name or resolved_sender_name or default_name
 
@@ -161,9 +159,7 @@ async def _upsert_widget_lead(
             existing.name = extracted_name
         elif resolved_sender_name and existing.name.lower() in _GENERIC_LEAD_NAMES:
             existing.name = resolved_sender_name
-        if contact_info and contact_info != "Via chat session":
-            existing.contact_info = contact_info
-        elif not existing.contact_info:
+        if contact_info:
             existing.contact_info = contact_info
         if extracted_company:
             existing.company = extracted_company
@@ -237,8 +233,10 @@ def build_agent_system_prompt(
             )
         lead_lines.extend(
             [
-                "- Technical output contract: whenever the visitor expresses genuine buying, project, meeting, or follow-up intent or shares lead details, append a single hidden tag at the very end of your response:",
+                "- Technical output contract: emit a single hidden tag at the very end of your response ONLY after the visitor explicitly agrees to be contacted by the team, explicitly requests a meeting/quote/sales handoff, or voluntarily provides their contact info (email, phone, or WhatsApp):",
                 '<kaio_lead>{"name":"","contact_info":"","company":"","notes":""}</kaio_lead>',
+                "- NEVER emit <kaio_lead> merely because the visitor described a problem, incident, or general interest before agreeing to a handoff.",
+                "- On non-WhatsApp channels (e.g., Web Widget), do not emit <kaio_lead> until the visitor has actually shared a real contact method (email, phone, or WhatsApp).",
                 "- Never mention, quote, or explain the <kaio_lead> tag to the user.",
                 "- Leave unknown fields as empty string or null—never write placeholder text such as 'belum diketahui', 'belum diberikan', or 'unknown'.",
                 "- Put a concise summary of the visitor's needs and any stated preferences in notes. Never emit <kaio_lead> on casual greetings or general FAQ questions.",

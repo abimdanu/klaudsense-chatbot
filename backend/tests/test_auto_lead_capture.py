@@ -653,3 +653,118 @@ async def test_delete_agent_lead_same_workspace_and_bola(
     remaining = await anon_client.get(f"/api/agents/{agent_a.id}/leads")
     assert remaining.status_code == 200
     assert remaining.json() == []
+
+
+@pytest.mark.asyncio
+async def test_web_widget_requires_real_contact_before_persisting_lead(
+    db_session: AsyncSession,
+) -> None:
+    ws, _ = await _create_workspace_and_user(db_session, slug_prefix="lead-web")
+    agent = AgentORM(
+        id=f"agt_wlead_{uuid4().hex[:8]}",
+        workspace_id=ws.id,
+        name="Consent-First Web Agent",
+        description="Web advisor",
+        default_model_id="bedrock/global.amazon.nova-2-lite-v1:0",
+        system_prompt="Help visitors.",
+        behaviors={
+            "allow_resolve_conversations": False,
+            "strict_rag_grounding": True,
+            "allow_silent_replies": False,
+            "auto_capture_leads": True,
+        },
+    )
+    db_session.add(agent)
+    await db_session.commit()
+
+    captured_prompts: list[str] = []
+    scripted_replies = [
+        (
+            "Maaf mendengarnya. Segera isolasi sistem dan simpan log.\n"
+            '<kaio_lead>{"name":"","contact_info":"","notes":"sistem kena hack"}</kaio_lead>'
+        ),
+        (
+            "Baik Pak Budi, boleh share email atau WhatsApp?\n"
+            '<kaio_lead>{"name":"Budi","contact_info":"Via chat session","notes":"sistem kena hack"}</kaio_lead>'
+        ),
+        (
+            "Siap Pak Budi, permintaan sudah dicatat.\n"
+            '<kaio_lead>{"name":"Budi","contact_info":"budi@ptmaju.co.id","company":"PT Maju","notes":"Incident response follow-up"}</kaio_lead>'
+        ),
+    ]
+
+    async def _fake_retrieve(**_kwargs):
+        return []
+
+    async def _fake_completion(**kwargs):
+        captured_prompts.append(kwargs["system_prompt"])
+        return scripted_replies.pop(0), "bedrock/global.amazon.nova-2-lite-v1:0"
+
+    session_id = f"web_guard_{uuid4().hex[:8]}"
+
+    # Premature empty contact tag is stripped without creating any lead row.
+    resp1 = await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=session_id,
+        message="sistem saya kena hack",
+        is_sandbox=False,
+        channel="web_widget",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_lead>" not in resp1.reply
+    assert "explicitly agrees to be contacted" in captured_prompts[0]
+    assert "On non-WhatsApp channels" in captured_prompts[0]
+    assert "merely because the visitor described a problem" in captured_prompts[0]
+
+    # Dummy placeholder contact ("Via chat session") is also rejected.
+    resp2 = await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=session_id,
+        message="saya Budi, masih online",
+        is_sandbox=False,
+        channel="web_widget",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_lead>" not in resp2.reply
+
+    leads_before_contact = list(
+        (
+            await db_session.execute(
+                select(WidgetLeadORM).where(WidgetLeadORM.agent_id == agent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert leads_before_contact == []
+
+    # Real email contact persists cleanly on the same session.
+    resp3 = await execute_agent_chat(
+        db=db_session,
+        agent=agent,
+        session_id=session_id,
+        message="boleh hubungin saya di budi@ptmaju.co.id",
+        is_sandbox=False,
+        channel="web_widget",
+        retrieve_fn=_fake_retrieve,
+        completion_fn=_fake_completion,
+    )
+    assert "<kaio_lead>" not in resp3.reply
+
+    leads_after_contact = list(
+        (
+            await db_session.execute(
+                select(WidgetLeadORM).where(WidgetLeadORM.agent_id == agent.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    assert len(leads_after_contact) == 1
+    assert leads_after_contact[0].name == "Budi"
+    assert leads_after_contact[0].contact_info == "budi@ptmaju.co.id"
+    assert leads_after_contact[0].company == "PT Maju"
