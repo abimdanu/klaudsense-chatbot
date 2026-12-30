@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Plus, Search, Trash2, X } from "lucide-react";
+import { Bot, Download, Plus, Search, Trash2, Upload, X } from "lucide-react";
 import { Link, useNavigate } from "react-router-dom";
+import { ImportSkillsModal } from "../components/skills/ImportSkillsModal";
 import { Tooltip } from "../components/Tooltip";
 import { DELETE_ICON_BTN_CLASS } from "../components/ui/ConfirmUnsavedModal";
 import { DeleteConfirmModal } from "../components/ui/DeleteConfirmModal";
@@ -9,6 +10,7 @@ import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Skill } from "../types/kaio";
 import { formatShortDate, toKebabSlug } from "../utils/format";
+import { downloadSkillMarkdown } from "../utils/skillMarkdown";
 
 function SkillsEmptyGraphic() {
   return (
@@ -43,6 +45,7 @@ export function SkillsPage() {
   const hasLoadedOnce = useRef(false);
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [importModalOpen, setImportModalOpen] = useState(false);
   const [name, setName] = useState("");
   const [slugInput, setSlugInput] = useState("");
   const [slugTouched, setSlugTouched] = useState(false);
@@ -229,14 +232,24 @@ export function SkillsPage() {
             </h1>
           </div>
 
-          <button
-            type="button"
-            onClick={openCreateModal}
-            className="btn-brand inline-flex h-9 items-center gap-1.5 self-start rounded-md px-3.5 text-[13px] font-medium transition-all duration-100 sm:self-auto"
-          >
-            <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-            Add skill
-          </button>
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setImportModalOpen(true)}
+              className="inline-flex h-9 items-center gap-1.5 rounded-md border border-outline bg-card px-3.5 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
+            >
+              <Upload className="h-4 w-4 text-ink-muted" strokeWidth={1.5} aria-hidden="true" />
+              Import .md
+            </button>
+            <button
+              type="button"
+              onClick={openCreateModal}
+              className="btn-brand inline-flex h-9 items-center gap-1.5 rounded-md px-3.5 text-[13px] font-medium transition-all duration-100"
+            >
+              <Plus className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              Add skill
+            </button>
+          </div>
         </div>
 
         <div>
@@ -359,24 +372,44 @@ export function SkillsPage() {
                     </span>
                   </div>
 
-                  <Tooltip content="Delete skill" side="top">
-                    <button
-                      type="button"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        setDeleteTarget(skill);
-                      }}
-                      disabled={deletingId === skill.id}
-                      aria-label={`Delete ${skill.name}`}
-                      className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
-                    >
-                      <Trash2
-                        className="h-3.5 w-3.5"
-                        strokeWidth={1.5}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </Tooltip>
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <Tooltip content="Export .md" side="top">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          downloadSkillMarkdown(skill);
+                        }}
+                        aria-label={`Export ${skill.name}`}
+                        className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-outline bg-surface text-ink-muted transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated hover:text-ink"
+                      >
+                        <Download
+                          className="h-3.5 w-3.5"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </Tooltip>
+
+                    <Tooltip content="Delete skill" side="top">
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setDeleteTarget(skill);
+                        }}
+                        disabled={deletingId === skill.id}
+                        aria-label={`Delete ${skill.name}`}
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-md border ${DELETE_ICON_BTN_CLASS}`}
+                      >
+                        <Trash2
+                          className="h-3.5 w-3.5"
+                          strokeWidth={1.5}
+                          aria-hidden="true"
+                        />
+                      </button>
+                    </Tooltip>
+                  </div>
                 </div>
 
                 <div className="flex-1 border-y border-slate-800/80 px-4 py-3">
@@ -556,6 +589,21 @@ export function SkillsPage() {
           </div>
         </div>
       )}
+      <ImportSkillsModal
+        open={importModalOpen}
+        existingSkills={allSkills}
+        onClose={() => setImportModalOpen(false)}
+        onImported={async () => {
+          await loadSkills(trimmedQuery);
+          if (trimmedQuery) {
+            try {
+              setAllSkills(await api.getSkills());
+            } catch {
+              // Non-blocking refresh of the full duplicate-check cache.
+            }
+          }
+        }}
+      />
       <DeleteConfirmModal
         open={Boolean(deleteTarget)}
         title="Delete skill"

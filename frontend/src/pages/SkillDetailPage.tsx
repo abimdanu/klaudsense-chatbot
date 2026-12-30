@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   Check,
   Cpu,
+  Download,
   FileText,
   SlidersHorizontal,
 } from "lucide-react";
@@ -15,12 +16,14 @@ import {
 } from "react-router-dom";
 import { useUnsavedNavigationGuard } from "../components/layout/UnsavedChangesContext";
 import { SkillLinkedAgentsTab } from "../components/skills/SkillLinkedAgentsTab";
+import { Tooltip } from "../components/Tooltip";
 import { ConfirmUnsavedModal } from "../components/ui/ConfirmUnsavedModal";
 import { DangerZone } from "../components/ui/DangerZone";
 import { useToast } from "../components/ui/ToastProvider";
 import { api } from "../lib/api";
 import type { Agent, Skill } from "../types/kaio";
 import { formatDateTime, formatWordCharCount } from "../utils/format";
+import { downloadSkillMarkdown } from "../utils/skillMarkdown";
 
 type SkillDetailTab = "overview" | "content" | "agents";
 
@@ -365,7 +368,22 @@ export function SkillDetailPage() {
                 </span>
               </div>
 
-              <div className="flex shrink-0 items-center">
+              <div className="flex shrink-0 items-center gap-2">
+                <Tooltip content="Export .md" side="bottom">
+                  <button
+                    type="button"
+                    onClick={() => downloadSkillMarkdown(draft)}
+                    aria-label="Export skill as Markdown"
+                    className="inline-flex h-9 items-center gap-1.5 rounded-md border border-outline bg-card px-3 text-[13px] font-medium text-ink transition-colors duration-100 hover:border-[#2E3650] hover:bg-elevated"
+                  >
+                    <Download
+                      className="h-3.5 w-3.5 text-ink-muted"
+                      strokeWidth={1.5}
+                      aria-hidden="true"
+                    />
+                    Export .md
+                  </button>
+                </Tooltip>
                 <button
                   type="button"
                   onClick={() => void handleSave()}
