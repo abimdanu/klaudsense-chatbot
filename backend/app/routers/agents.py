@@ -724,3 +724,36 @@ async def list_agent_leads(
         .order_by(WidgetLeadORM.created_at.desc())
     )
     return list(result.scalars().all())
+
+
+@router.delete("/{agent_id}/leads/{lead_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_agent_lead(
+    agent_id: str,
+    lead_id: str,
+    ctx: WorkspaceContext = Depends(get_workspace_context),
+    db: AsyncSession = Depends(get_db),
+) -> Response:
+    agent = await _get_active_agent(agent_id, ctx.workspace_id, db)
+    if agent is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Agent '{agent_id}' not found",
+        )
+
+    lead = (
+        await db.execute(
+            select(WidgetLeadORM).where(
+                WidgetLeadORM.id == lead_id,
+                WidgetLeadORM.agent_id == agent_id,
+            )
+        )
+    ).scalar_one_or_none()
+    if lead is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Lead '{lead_id}' not found",
+        )
+
+    await db.delete(lead)
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

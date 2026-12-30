@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 from typing import Any
 
@@ -32,6 +33,85 @@ _ALLOWED_HMAC_ALGORITHMS = {
     "sha512": hashlib.sha512,
     "sha256": hashlib.sha256,
 }
+
+_MD_LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^\s)]+)\)")
+_URL_OR_EMAIL_TOKEN = (
+    r"(?:https?://[^\s*<>()]+"
+    r"|[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}"
+    r"|(?:www\.)?[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)*\.[a-zA-Z]{2,}(?:/[^\s*<>()]*)?)"
+)
+_WRAPPED_URL_OR_EMAIL_RE = re.compile(
+    rf"\*{{1,3}}\s*({_URL_OR_EMAIL_TOKEN})\s*\*{{1,3}}"
+)
+_MD_HEADING_RE = re.compile(r"^(#{1,6})\s+(.+?)\s*$", re.MULTILINE)
+_MD_BOLD_RE = re.compile(r"\*\*(?=\S)([^\n]+?)(?<=\S)\*\*")
+_MD_STRIKE_RE = re.compile(r"~~(?=\S)([^\n]+?)(?<=\S)~~")
+
+
+def _extract_phone_from_jid(jid: object) -> str | None:
+    if not isinstance(jid, str):
+        return None
+    cleaned = jid.strip()
+    lowered = cleaned.lower()
+    if not (lowered.endswith("@c.us") or lowered.endswith("@s.whatsapp.net")):
+        return None
+    digits = cleaned.split("@", 1)[0].split(":", 1)[0].strip()
+    return f"+{digits}" if digits.isdigit() else None
+
+
+def _extract_sender_contact(chat_id: str, payload: dict[str, Any]) -> str | None:
+    data = payload.get("_data")
+    info = data.get("Info") if isinstance(data, dict) else None
+    candidates: list[object] = [
+        chat_id,
+        info.get("SenderAlt") if isinstance(info, dict) else None,
+        info.get("Sender") if isinstance(info, dict) else None,
+        info.get("Chat") if isinstance(info, dict) else None,
+        payload.get("from"),
+    ]
+    for candidate in candidates:
+        phone = _extract_phone_from_jid(candidate)
+        if phone is not None:
+            return phone
+    return None
+
+
+def _extract_sender_name(payload: dict[str, Any]) -> str | None:
+    data = payload.get("_data")
+    info = data.get("Info") if isinstance(data, dict) else None
+    candidates = [
+        payload.get("notifyName"),
+        data.get("notifyName") if isinstance(data, dict) else None,
+        info.get("PushName") if isinstance(info, dict) else None,
+    ]
+    for candidate in candidates:
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate.strip()[:120]
+    return None
+
+
+def _replace_md_link(match: re.Match[str]) -> str:
+    label = match.group(1).strip()
+    url = match.group(2).strip()
+    if label.rstrip("/") == url.rstrip("/"):
+        return url
+    return f"{label} ({url})"
+
+
+def format_markdown_for_whatsapp(text: str) -> str:
+    formatted = _MD_LINK_RE.sub(_replace_md_link, text)
+    formatted = _WRAPPED_URL_OR_EMAIL_RE.sub(r"\1", formatted)
+
+    def _replace_heading(match: re.Match[str]) -> str:
+        heading = match.group(2).strip()
+        heading = _MD_BOLD_RE.sub(r"\1", heading)
+        heading = heading.strip("*").strip()
+        return f"*{heading}*" if heading else ""
+
+    formatted = _MD_HEADING_RE.sub(_replace_heading, formatted)
+    formatted = _MD_BOLD_RE.sub(r"*\1*", formatted)
+    formatted = _MD_STRIKE_RE.sub(r"~\1~", formatted)
+    return formatted
 
 
 def _verify_waha_hmac(raw_body: bytes, request: Request) -> None:
@@ -121,6 +201,8 @@ async def _process_inbound_message(
     chat_id: str,
     message_text: str,
     has_media: bool,
+    sender_name: str | None = None,
+    sender_contact: str | None = None,
 ) -> None:
     try:
         if not message_text or (has_media and not message_text):
@@ -144,6 +226,20 @@ async def _process_inbound_message(
             return
 
         async def _generate_reply() -> str | None:
+            resolved_contact = sender_contact
+            if resolved_contact is None and chat_id.lower().endswith("@lid"):
+                try:
+                    resolved_contact = await waha_client.resolve_lid_to_phone(
+                        session_name, chat_id
+                    )
+                except WahaClientError as exc:
+                    logger.warning(
+                        "WAHA LID lookup failed for session=%s lid=%s: %s",
+                        session_name,
+                        chat_id,
+                        exc,
+                    )
+
             async with AsyncSessionLocal() as bg_db:
                 agent = (
                     await bg_db.execute(
@@ -169,6 +265,8 @@ async def _process_inbound_message(
                     message=message_text,
                     is_sandbox=False,
                     channel="whatsapp",
+                    sender_name=sender_name,
+                    sender_contact=resolved_contact,
                 )
                 return response.reply
 
@@ -176,6 +274,7 @@ async def _process_inbound_message(
         typing_started = False
         typing_started_at: float | None = None
         reply_text: str | None = None
+        send_error_fallback = False
         try:
             if settings.whatsapp_typing_delay_seconds > 0:
                 await asyncio.sleep(settings.whatsapp_typing_delay_seconds)
@@ -186,7 +285,27 @@ async def _process_inbound_message(
             if typing_started:
                 typing_started_at = time.monotonic()
 
-            reply_text = await chat_task
+            try:
+                reply_text = await chat_task
+            except HTTPException as exc:
+                logger.error(
+                    "WAHA chat HTTP error for session=%s chat_id=%s status=%s detail=%s",
+                    session_name,
+                    chat_id,
+                    exc.status_code,
+                    exc.detail,
+                )
+                send_error_fallback = True
+                return
+            except Exception:
+                logger.exception(
+                    "Unhandled error processing WAHA message for session=%s chat_id=%s",
+                    session_name,
+                    chat_id,
+                )
+                send_error_fallback = True
+                return
+
             if reply_text is None:
                 return
 
@@ -205,8 +324,26 @@ async def _process_inbound_message(
                     await chat_task
             if typing_started:
                 await _safe_stop_typing(session_name, chat_id)
+            if send_error_fallback and settings.whatsapp_error_fallback_reply:
+                try:
+                    await waha_client.send_text(
+                        session_name,
+                        chat_id,
+                        settings.whatsapp_error_fallback_reply,
+                    )
+                except WahaClientError as send_exc:
+                    logger.error(
+                        "Failed to send WAHA error fallback for session=%s chat_id=%s: %s",
+                        session_name,
+                        chat_id,
+                        send_exc,
+                    )
 
-        await waha_client.send_text(session_name, chat_id, reply_text)
+        await waha_client.send_text(
+            session_name,
+            chat_id,
+            format_markdown_for_whatsapp(reply_text),
+        )
     except WahaClientError as exc:
         logger.error(
             "Failed to send WAHA reply for session=%s chat_id=%s: %s",
@@ -335,6 +472,8 @@ async def receive_waha_webhook(
     raw_body_text = payload.get("body")
     message_text = raw_body_text.strip() if isinstance(raw_body_text, str) else ""
     has_media = bool(payload.get("hasMedia"))
+    sender_name = _extract_sender_name(payload)
+    sender_contact = _extract_sender_contact(chat_id, payload)
 
     background_tasks.add_task(
         _process_inbound_message,
@@ -344,5 +483,7 @@ async def receive_waha_webhook(
         chat_id=chat_id,
         message_text=message_text,
         has_media=has_media,
+        sender_name=sender_name,
+        sender_contact=sender_contact,
     )
     return {"status": "accepted"}

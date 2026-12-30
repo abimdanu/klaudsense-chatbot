@@ -1,19 +1,22 @@
 from datetime import datetime, timedelta, timezone
+import json
 import logging
+import re
 import time
+from typing import Any
 from uuid import uuid4
 
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.config import settings
 from app.models import (
     AgentORM,
     AgentSkillORM,
     ConversationORM,
     MessageORM,
     SkillORM,
+    WidgetLeadORM,
 )
 from app.schemas import ChatHistoryMessage, ChatResponse, SourceCitation
 from app.services.llm_router import (
@@ -25,11 +28,170 @@ from app.services.retriever import retrieve_chunks
 
 logger = logging.getLogger(__name__)
 
+_LEAD_TAG_RE = re.compile(
+    r"(?:```[a-zA-Z0-9_-]*\s*)?<kaio_lead>\s*(.*?)\s*</kaio_lead>(?:\s*```)?",
+    re.IGNORECASE | re.DOTALL,
+)
+_UNCLOSED_LEAD_TAG_RE = re.compile(
+    r"(?:```[a-zA-Z0-9_-]*\s*)?<kaio_lead>.*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_CLOSING_LEAD_TAG_RE = re.compile(r"</kaio_lead>", re.IGNORECASE)
+_EXCESS_NEWLINES_RE = re.compile(r"\n{3,}")
+_GENERIC_LEAD_NAMES = frozenset(
+    {"whatsapp visitor", "chat visitor", "visitor", "unknown", "n/a", "none", "-"}
+)
+_PLACEHOLDER_LEAD_VALUES = frozenset(
+    {
+        "belum diberikan",
+        "belum diketahui",
+        "tidak diketahui",
+        "tidak diberikan",
+        "belum ada",
+        "unknown",
+        "not provided",
+        "not specified",
+        "not mentioned",
+        "none",
+        "null",
+        "n/a",
+        "na",
+        "-",
+        "—",
+    }
+)
+_LEAD_FALLBACK_REPLY = (
+    "Terima kasih! Detail Anda sudah saya catat dan tim kami akan segera menindaklanjuti."
+)
+
+
+def _clean_lead_field(value: object, max_length: int | None = None) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    return cleaned[:max_length] if max_length is not None else cleaned
+
+
+def _clean_lead_value(value: object, max_length: int | None = None) -> str | None:
+    cleaned = _clean_lead_field(value, max_length)
+    if cleaned is None:
+        return None
+    if cleaned.lower() in _PLACEHOLDER_LEAD_VALUES:
+        return None
+    return cleaned
+
+
+def extract_lead_payload(raw_reply: str) -> tuple[str, dict[str, Any] | None]:
+    lead_data: dict[str, Any] | None = None
+    had_lead_tag = False
+
+    matches = list(_LEAD_TAG_RE.finditer(raw_reply))
+    if matches:
+        had_lead_tag = True
+        for match in matches:
+            json_text = match.group(1).strip()
+            try:
+                parsed = json.loads(json_text)
+            except json.JSONDecodeError as exc:
+                logger.warning("Failed to parse <kaio_lead> JSON payload: %s", exc)
+                continue
+            if isinstance(parsed, dict):
+                lead_data = parsed
+            else:
+                logger.warning("Ignoring non-object <kaio_lead> payload: %r", type(parsed).__name__)
+
+    cleaned = _LEAD_TAG_RE.sub("", raw_reply)
+    if _UNCLOSED_LEAD_TAG_RE.search(cleaned):
+        had_lead_tag = True
+        cleaned = _UNCLOSED_LEAD_TAG_RE.sub("", cleaned)
+    if _CLOSING_LEAD_TAG_RE.search(cleaned):
+        had_lead_tag = True
+        cleaned = _CLOSING_LEAD_TAG_RE.sub("", cleaned)
+
+    cleaned = _EXCESS_NEWLINES_RE.sub("\n\n", cleaned).strip()
+    if had_lead_tag and not cleaned:
+        cleaned = _LEAD_FALLBACK_REPLY
+    return cleaned, lead_data
+
+
+async def _upsert_widget_lead(
+    *,
+    db: AsyncSession,
+    agent_id: str,
+    session_id: str,
+    channel: str,
+    lead_payload: dict[str, Any],
+    sender_name: str | None = None,
+    sender_contact: str | None = None,
+) -> None:
+    extracted_name = _clean_lead_value(lead_payload.get("name"), 120)
+    extracted_contact = _clean_lead_value(lead_payload.get("contact_info"), 160)
+    extracted_company = _clean_lead_value(lead_payload.get("company"), 160)
+    extracted_notes = _clean_lead_field(lead_payload.get("notes"))
+
+    default_name = "WhatsApp Visitor" if channel == "whatsapp" else "Chat Visitor"
+    resolved_sender_name = _clean_lead_field(sender_name, 120)
+    resolved_sender_contact = _clean_lead_field(sender_contact, 160)
+
+    contact_info = extracted_contact or resolved_sender_contact or ""
+    if not contact_info:
+        if extracted_name or extracted_notes:
+            contact_info = "Via chat session"
+        else:
+            return
+
+    name = extracted_name or resolved_sender_name or default_name
+
+    existing = (
+        await db.execute(
+            select(WidgetLeadORM)
+            .where(
+                WidgetLeadORM.agent_id == agent_id,
+                WidgetLeadORM.session_id == session_id,
+            )
+            .order_by(WidgetLeadORM.created_at.desc(), WidgetLeadORM.id.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+
+    if existing is not None:
+        if extracted_name and extracted_name.lower() not in _GENERIC_LEAD_NAMES:
+            existing.name = extracted_name
+        elif resolved_sender_name and existing.name.lower() in _GENERIC_LEAD_NAMES:
+            existing.name = resolved_sender_name
+        if contact_info and contact_info != "Via chat session":
+            existing.contact_info = contact_info
+        elif not existing.contact_info:
+            existing.contact_info = contact_info
+        if extracted_company:
+            existing.company = extracted_company
+        if extracted_notes:
+            existing.notes = extracted_notes
+        return
+
+    db.add(
+        WidgetLeadORM(
+            id=f"lead_{uuid4().hex[:10]}",
+            agent_id=agent_id,
+            session_id=session_id,
+            name=name,
+            contact_info=contact_info,
+            company=extracted_company,
+            notes=extracted_notes,
+        )
+    )
+
 
 def build_agent_system_prompt(
     agent: AgentORM,
     enabled_skills: list[SkillORM],
     sources_used: list[SourceCitation],
+    *,
+    channel: str | None = None,
+    sender_name: str | None = None,
+    sender_contact: str | None = None,
 ) -> str:
     sections: list[str] = []
     if agent.system_prompt.strip():
@@ -54,6 +216,36 @@ def build_agent_system_prompt(
             "No matching workspace knowledge chunks were retrieved. Do not fabricate unverified facts."
         )
 
+    if agent.behaviors.get("auto_capture_leads", False):
+        lead_lines = [
+            "## Lead Capture & Escalation",
+            "- Follow the tone, phrasing, and escalation flow defined in the System Prompt and Active Skills above.",
+        ]
+        escalation_url = _clean_lead_field(agent.behaviors.get("escalation_contact_url"), 500)
+        if escalation_url:
+            lead_lines.append(
+                f"- Reference escalation URL (use only when appropriate per System Prompt/Active Skills; never wrap URLs or emails in markdown asterisks): {escalation_url}"
+            )
+        if channel == "whatsapp" and sender_contact:
+            known_label = (
+                f"WhatsApp number {sender_contact} (name: {sender_name})"
+                if sender_name
+                else f"WhatsApp number {sender_contact}"
+            )
+            lead_lines.append(
+                f"- Known WhatsApp sender context: {known_label}. Do not ask for their WhatsApp phone number."
+            )
+        lead_lines.extend(
+            [
+                "- Technical output contract: whenever the visitor expresses genuine buying, project, meeting, or follow-up intent or shares lead details, append a single hidden tag at the very end of your response:",
+                '<kaio_lead>{"name":"","contact_info":"","company":"","notes":""}</kaio_lead>',
+                "- Never mention, quote, or explain the <kaio_lead> tag to the user.",
+                "- Leave unknown fields as empty string or null—never write placeholder text such as 'belum diketahui', 'belum diberikan', or 'unknown'.",
+                "- Put a concise summary of the visitor's needs and any stated preferences in notes. Never emit <kaio_lead> on casual greetings or general FAQ questions.",
+            ]
+        )
+        sections.append("\n".join(lead_lines))
+
     return "\n\n".join(sections)
 
 
@@ -66,6 +258,8 @@ async def execute_agent_chat(
     is_sandbox: bool = False,
     history: list[ChatHistoryMessage] | None = None,
     channel: str = "web_widget",
+    sender_name: str | None = None,
+    sender_contact: str | None = None,
     retrieve_fn=None,
     completion_fn=None,
 ) -> ChatResponse:
@@ -129,12 +323,15 @@ async def execute_agent_chat(
         agent=agent,
         enabled_skills=enabled_skills,
         sources_used=sources_used,
+        channel=channel,
+        sender_name=sender_name,
+        sender_contact=sender_contact,
     )
     history_messages = [*prior_messages, {"role": "user", "content": user_text}]
 
     temperature = resolve_temperature(agent)
     try:
-        reply, model_used = await (completion_fn or generate_chat_completion)(
+        raw_reply, model_used = await (completion_fn or generate_chat_completion)(
             model_id=agent.default_model_id,
             fallback_model_id=agent.fallback_model_id,
             system_prompt=effective_system_prompt,
@@ -154,6 +351,7 @@ async def execute_agent_chat(
             detail=str(exc),
         ) from exc
 
+    reply, lead_payload = extract_lead_payload(raw_reply)
     latency_ms = max(1, int((time.perf_counter() - started) * 1000))
     assistant_created_at = max(
         datetime.now(timezone.utc),
@@ -204,6 +402,16 @@ async def execute_agent_chat(
                 created_at=assistant_created_at,
             )
         )
+        if lead_payload is not None and agent.behaviors.get("auto_capture_leads", False):
+            await _upsert_widget_lead(
+                db=db,
+                agent_id=agent.id,
+                session_id=session_id,
+                channel=channel,
+                lead_payload=lead_payload,
+                sender_name=sender_name,
+                sender_contact=sender_contact,
+            )
         await db.commit()
 
     return ChatResponse(

@@ -190,6 +190,22 @@ class AgentBehaviorFlags(BaseModel):
     allow_resolve_conversations: bool = False
     strict_rag_grounding: bool = True
     allow_silent_replies: bool = False
+    auto_capture_leads: bool = False
+    escalation_contact_url: str | None = Field(default=None, max_length=500)
+
+    @field_validator("escalation_contact_url", mode="before")
+    @classmethod
+    def normalize_escalation_contact_url(cls, value: object) -> str | None:
+        if value is None:
+            return None
+        if not isinstance(value, str):
+            raise ValueError("escalation_contact_url must be a string")
+        cleaned = value.strip()
+        if not cleaned:
+            return None
+        if len(cleaned) > 500:
+            raise ValueError("escalation_contact_url must be at most 500 characters")
+        return cleaned
 
 
 class AgentOut(BaseModel):

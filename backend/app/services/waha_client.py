@@ -1,4 +1,5 @@
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 
@@ -187,6 +188,24 @@ class WahaClient:
         if isinstance(mimetype, str) and isinstance(data, str) and data:
             return mimetype, data
         return None
+
+    async def resolve_lid_to_phone(self, session_name: str, lid: str) -> str | None:
+        encoded_lid = quote(lid.strip(), safe="")
+        response = await self._request(
+            "GET",
+            f"/api/{session_name}/lids/{encoded_lid}",
+            allow_statuses={404},
+        )
+        if response.status_code == 404:
+            return None
+        payload = response.json()
+        if not isinstance(payload, dict):
+            return None
+        raw_pn = payload.get("pn")
+        if not isinstance(raw_pn, str) or not raw_pn.strip():
+            return None
+        digits = raw_pn.strip().split("@", 1)[0].split(":", 1)[0].strip()
+        return f"+{digits}" if digits.isdigit() else None
 
     async def send_seen(self, session_name: str, chat_id: str) -> None:
         await self._request(
